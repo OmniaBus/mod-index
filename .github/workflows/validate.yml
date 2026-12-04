@@ -237,3 +237,11 @@ jobs:
           OMNIA_GAME_TOOLS: ${{ github.workspace }}/game/tools
           OMNIA_REQUIRE_ALL_TESTS: "1"
         run: python3 -m unittest discover -s tools -p 'test_*.py'
+      # The archive vectors are a copy of omniabus tests/fixtures/archives/vectors.json pinned to
+      # one omniabus commit (tools/sync_vectors.py). It must be that commit's file, byte for byte.
+      - name: Vendored archive vectors match upstream at the pinned commit
+        run: python3 tools/sync_vectors.py check --ref pinned
+      # Drift is not a failure of this change: it tells maintainers to run `sync_vectors.py sync`.
+      - name: Newer archive vectors upstream? (informational)
+        continue-on-error: true
+        run: python3 tools/sync_vectors.py check --ref "$GAME_REF"

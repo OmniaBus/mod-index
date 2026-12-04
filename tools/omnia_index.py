@@ -97,8 +97,7 @@ SPDX_VERSION_TAIL_RE = re.compile(r"\.[0-9]+(?:-only|-or-later)?")
 def _licence_text_name(name: str) -> bool:
     """A licence text file: LICENSE*/LICENCE*/COPYING* at the root or any file in LICENSES/,
     without extension, as .txt/.md, or ending in an SPDX version (LICENSE-CC-BY-SA-4.0,
-    LICENSE-GPL-3.0-or-later). Whether the name may ship at all is _ext_allowed's job (the
-    game refuses e.g. LICENSES/Apache-2.0; use LICENSES/Apache-2.0.txt)."""
+    LICENSE-GPL-3.0-or-later). Whether the name may ship at all is _ext_allowed's job."""
     base = PurePosixPath(name).name
     if "/" not in name:
         if not LICENSE_FILE_RE.fullmatch(base):
@@ -544,6 +543,16 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+# Path segments are portable ASCII (omniabus tools/fetch_official_packages.py PORTABLE_SEGMENT and
+# the game's package_archive.gd): Unicode case folding and normalisation differ between file
+# systems, so names that need either are refused rather than interpreted.
+PORTABLE_SEGMENT_RE = re.compile(r"[A-Za-z0-9._+-][A-Za-z0-9._+ -]*")
+# Windows ignores the trailing spaces of the stem: "PRN .txt" is the printer too. CONIN$ and
+# CONOUT$ cannot get past PORTABLE_SEGMENT_RE ('$'); they stay listed to mirror the game's list
+# (defence in depth if the segment rule is ever widened).
+WINDOWS_RESERVED_RE = re.compile(r"(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9]|CONIN\$|CONOUT\$)")
+
+
 def _path_ok(name: str) -> str | None:
     """Returns a reason if `name` is not a safe package-relative path, else None."""
     if not name or len(name.encode()) > 256:
@@ -555,16 +564,12 @@ def _path_ok(name: str) -> str | None:
         return "no empty, '.' or '..' segments"
     if _has_control(name):
         return "no control or format characters"
+    if not all(PORTABLE_SEGMENT_RE.fullmatch(part) for part in parts):
+        return "only ASCII letters, digits, space and . _ - + are allowed in names"
     if any(part.endswith((" ", ".")) for part in parts):
         return "no segment may end in a space or '.' (Windows)"
-    if any(re.search(r"~[0-9]", part) for part in parts):
-        return "no Windows short-name aliases (~1, e.g. DOORS~1.LUA)"
-    if any(ch in name for ch in '<>"|?*'):
-        return "no characters Windows refuses (< > \" | ? *)"
-    for part in parts:
-        stem = part.split(".")[0].upper()
-        if stem in {"CON", "PRN", "AUX", "NUL"} or re.fullmatch(r"(COM|LPT)[0-9\u00b9\u00b2\u00b3]", stem):
-            return "reserved Windows file name"
+    if any(WINDOWS_RESERVED_RE.fullmatch(part.split(".")[0].rstrip(" ").upper()) for part in parts):
+        return "reserved Windows file name (a name Windows refuses)"
     return None
 
 
@@ -593,9 +598,17 @@ def _unicode_path_extra(extra: bytes) -> bool:
     return False
 
 
+# LICENSES/<SPDX id>[.txt|.md|.<digits>], directly in LICENSES/ (the game's LICENSES_NAME and
+# LICENSES_SUFFIX): LICENSES/CC0-1.0 and LICENSES/Apache-2.0 ship, LICENSES/sub/x does not.
+LICENSES_FILE_RE = re.compile(r"LICENSES/[A-Za-z0-9+-]+(?:\.[A-Za-z0-9+-]+)*")
+LICENSES_SUFFIX_RE = re.compile(r"(?i)txt|md|[0-9]+")
+
+
 def _ext_allowed(name: str, policy: Policy) -> bool:
     base = PurePosixPath(name).name
     suffix = PurePosixPath(base).suffix.lower()
+    if LICENSES_FILE_RE.fullmatch(name) and (not suffix or LICENSES_SUFFIX_RE.fullmatch(suffix[1:])):
+        return True
     # Text files by name: no suffix, .txt/.md, or an SPDX version tail (LICENSE-CC-BY-SA-4.0,
     # LICENSE-GPL-3.0-or-later).
     # Stricter than the game (which accepts any tail), so README.bat or NOTICE.html stay out.
@@ -633,7 +646,7 @@ def _zip_structure_problem(path: Path) -> str | None:
     if count == 0xFFFF or cd_size == 0xFFFFFFFF or cd_offset == 0xFFFFFFFF:
         return "ZIP64 archives are not allowed"
     if cd_offset + cd_size != size - _EOCD.size:
-        return "no data may sit between the central directory and the end record"
+        return "gap before the end record: no data may sit between the central directory and the end record"
     return None
 
 
@@ -657,21 +670,8 @@ def _local_header_problem(path: Path, zi: zipfile.ZipInfo) -> str | None:
     return None
 
 
-def _fold_key(name: str) -> str:
-    """Case-insensitive collision key: casefold (ß -> ss) without the combining marks it can
-    produce (İ -> i + U+0307), so İ and i collide as they do for the game's to_lower()."""
-    return "".join(c for c in unicodedata.normalize("NFC", name).casefold()
-                   if not unicodedata.combining(c))
-
-
-def _has_combining_mark(name: str) -> bool:
-    """Decomposed (NFD) names, e.g. from macOS: refused, never normalised (same ranges as the
-    game)."""
-    return any(0x300 <= o <= 0x36F or 0x1AB0 <= o <= 0x1AFF or 0x1DC0 <= o <= 0x1DFF
-               or 0x20D0 <= o <= 0x20FF or 0xFE20 <= o <= 0xFE2F for o in map(ord, name))
-
-
-def inspect_archive(path: Path, policy: Policy, luac: str | None = None) -> ArchiveInfo:
+def inspect_archive(path: Path, policy: Policy, luac: str | None = None,
+                    structure_only: bool = False) -> ArchiveInfo:
     p = Problems()
     where = path.name
     size = path.stat().st_size
@@ -701,8 +701,8 @@ def inspect_archive(path: Path, policy: Policy, luac: str | None = None) -> Arch
             f.seek(size - _EOCD.size)
             count = _EOCD.unpack(f.read(_EOCD.size))[4]
         if len(entries) != count:
-            p.error(where, f"the end record counts {count} entries, the central directory has "
-                           f"{len(entries)}")
+            p.error(where, f"entry count: the end record counts {count} entries, the central "
+                           f"directory has {len(entries)}")
             return info
         if len(entries) > lim["max_files"]:
             p.error(where, f"{len(entries)} entries, limit {lim['max_files']}")
@@ -721,10 +721,6 @@ def inspect_archive(path: Path, policy: Policy, luac: str | None = None) -> Arch
                 continue
             if not name.isascii() and not zi.flag_bits & 0x800:
                 p.error(loc, "non-ASCII names must be stored as UTF-8 (general purpose flag 11)")
-                continue
-            if _has_combining_mark(name):
-                p.error(loc, "decomposed characters (combining marks, e.g. from macOS) are not "
-                             "allowed in names; use precomposed (NFC) names")
                 continue
             problem = _local_header_problem(path, zi)
             if problem:
@@ -747,7 +743,7 @@ def inspect_archive(path: Path, policy: Policy, luac: str | None = None) -> Arch
                 if reason:
                     p.error(loc, f"bad directory name: {reason}")
                     continue
-                key = _fold_key(name[:-1])
+                key = name[:-1].lower()
                 if key in explicit_dirs:
                     p.error(loc, f"collides with {explicit_dirs[key]!r} on case-insensitive file systems")
                 elif key in seen:
@@ -759,7 +755,7 @@ def inspect_archive(path: Path, policy: Policy, luac: str | None = None) -> Arch
             if reason:
                 p.error(loc, f"bad path: {reason}")
                 continue
-            key = _fold_key(name)
+            key = name.lower()
             if key in seen:
                 p.error(loc, f"collides with {seen[key]!r} on case-insensitive file systems")
                 continue
@@ -816,6 +812,8 @@ def inspect_archive(path: Path, policy: Policy, luac: str | None = None) -> Arch
         names = set(info.files)
         if "package.toml" not in names:
             p.error(where, "package.toml must be at the archive root")
+            return info
+        if structure_only:  # the shared archive vectors (tools/test_vectors.py) stop here
             return info
         mzi = zf.getinfo("package.toml")
         if mzi.file_size > lim["max_manifest_bytes"]:
@@ -1004,9 +1002,16 @@ def pack(src: Path, out_dir: Path, policy: Policy) -> Path:
             rel = full.relative_to(src).as_posix()
             if full.is_symlink() or not full.is_file():
                 raise ValueError(f"{rel}: only regular files can be packed")
+            reason = _path_ok(rel)
+            if reason:
+                raise ValueError(f"{rel}: bad path: {reason}")
             if not _ext_allowed(rel, policy):
                 raise ValueError(f"{rel}: file type not allowed in packages")
             files.append(rel)
+    folded: dict[str, str] = {}
+    for rel in files:
+        if folded.setdefault(rel.lower(), rel) != rel:
+            raise ValueError(f"{rel}: collides with {folded[rel.lower()]!r} on case-insensitive file systems")
     out_dir.mkdir(parents=True, exist_ok=True)
     out = out_dir / f"{pid}-{ver}.zip"
     tmp = out.with_suffix(".zip.tmp")

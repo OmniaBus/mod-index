@@ -301,12 +301,12 @@ class ArchiveTest(TempDir):
         ok = self.inspect(package_files(LICENSE=None) | {"LICENSES/MIT.txt": "MIT"})
         self.assertEqual(ok.problems.errors, [])
         for name in ("LICENSE-MIT.txt", "COPYING.txt", "licence.md", "LICENSE-MIT", "COPYING-LESSER",
-                     "LICENSE-CC-BY-SA-4.0", "LICENSES/CC0-1.0.txt", "LICENSE-GPL-3.0-or-later",
+                     "LICENSE-CC-BY-SA-4.0", "LICENSES/CC0-1.0.txt", "LICENSES/Apache-2.0", "LICENSE-GPL-3.0-or-later",
                      "LICENSE-LGPL-2.1-only"):
             ok = self.inspect(package_files(LICENSE=None) | {name: "MIT"})
             self.assertEqual(ok.problems.errors, [], name)
         # Names the game's installer refuses (case-sensitive, no bare SPDX ids) are refused here too.
-        for name in ("LICENSES/Apache-2.0", "license", "Readme", "credits"):
+        for name in ("license", "Readme", "credits", "LICENSES/sub/MIT", "LICENSES/MIT.so"):
             bad = self.inspect(package_files(LICENSE=None) | {"LICENSE.txt": "MIT", name: "MIT"})
             self.assertErrorContains(bad.problems, "file type not allowed")
         for name in ("license_plate.png", "licenses.txt"):
@@ -410,6 +410,16 @@ class PackTest(TempDir):
         info = oi.inspect_archive(a, POLICY)
         self.assertEqual(info.problems.errors, [])
         self.assertFalse(any(n.startswith(".") for n in info.files))
+
+    def test_refuses_names_the_index_refuses(self):
+        for name in ("textures/t\u00fcr.png", "scripts/PRN .lua", "scripts/a~1.lua", "textures/Door.png"):
+            data = b"\x89PNG\r\n\x1a\n" if name.endswith(".png") else "x"
+            src = self.make_src(package_files() | {name: data})
+            if name == "textures/Door.png":
+                (src / "textures/door.png").write_bytes(data)
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                oi.pack(src, self.tmp / "out", POLICY)
+            shutil.rmtree(src)
 
     def test_refuses_forbidden_files(self):
         src = self.make_src(package_files() | {"plugin.so": b"\x7fELF"})
@@ -1394,7 +1404,7 @@ class InstallerStructureTest(TempDir):
     def test_end_record_count_matches_the_central_directory(self):
         n = len(package_files())
         for count in (n - 1, n + 1):
-            self.check(self.eocd(here=count, count=count), "the end record counts")
+            self.check(self.eocd(here=count, count=count), "entry count")
 
     def test_gap_before_the_end_record(self):
         data = self.archive()
@@ -1410,24 +1420,34 @@ class InstallerStructureTest(TempDir):
         struct.pack_into("<I", data, at + 22, 1)  # uncompressed size in the local header
         self.check(bytes(data), "local header sizes differ")
 
-    def test_combining_marks_refused(self):
-        files = package_files() | {"textures/tu\u0308r.png": b"\x89PNG\r\n\x1a\n"}
-        self.check(self.archive(files), "combining marks")
-        files = package_files() | {"textures/t\u00fcr.png": b"\x89PNG\r\n\x1a\n"}
-        self.check(self.archive(files), None)
+    def test_names_are_portable_ascii(self):
+        png = b"\x89PNG\r\n\x1a\n"
+        for name in ("textures/tu\u0308r.png", "textures/t\u00fcr.png", "textures/a~b.png",
+                     "textures/a'b.png", "textures/ a.png", "textures/a,b.png"):
+            self.check(self.archive(package_files() | {name: png}), "only ASCII letters")
+        self.check(self.archive(package_files() | {"textures/a b+c_d-e.png": png}), None)
 
     def test_windows_short_name_aliases(self):
         for name in ("scripts/DOORS~1.lua", "tex~2/a.png"):
             data = b"\x89PNG\r\n\x1a\n" if name.endswith(".png") else "x"
-            self.check(self.archive(package_files() | {name: data}), "short-name")
-        self.check(self.archive(package_files() | {"README~notes.txt": "x"}), None)
+            self.check(self.archive(package_files() | {name: data}), "only ASCII letters")
+        self.check(self.archive(package_files() | {"README~notes.txt": "x"}), "only ASCII letters")
 
-    def test_sharp_s_case_collision(self):
+    def test_reserved_windows_names_with_trailing_spaces(self):
+        for name in ("scripts/PRN .lua", "scripts/nul  .lua", "scripts/COM1 .txt"):
+            self.check(self.archive(package_files() | {name: "x"}), "reserved Windows")
+        self.check(self.archive(package_files() | {"scripts/PRNT .lua": "x"}), None)
+        self.check(self.archive(package_files() | {"scripts/CONIN$.lua": "x"}), "only ASCII letters")
+
+    def test_non_ascii_case_folds_are_refused_not_folded(self):
         png = b"\x89PNG\r\n\x1a\n"
-        files = package_files() | {"textures/straße.png": png, "textures/STRASSE.png": png}
-        self.check(self.archive(files), "case-insensitive")
-        # The game folds with to_lower(): İ becomes i (casefold alone would give i + U+0307).
-        files = package_files() | {"textures/\u0130.png": png, "textures/i.png": png}
+        for a, b in (("stra\u00dfe.png", "STRASSE.png"), ("\u0130.png", "i.png"), ("\u017fcripts.png", "scripts.png")):
+            files = package_files() | {"textures/" + a: png, "textures/" + b: png}
+            self.check(self.archive(files), "only ASCII letters")
+
+    def test_ascii_case_collision(self):
+        png = b"\x89PNG\r\n\x1a\n"
+        files = package_files() | {"textures/Door.png": png, "textures/door.png": png}
         self.check(self.archive(files), "case-insensitive")
 
     def test_invalid_utf8_name(self):
