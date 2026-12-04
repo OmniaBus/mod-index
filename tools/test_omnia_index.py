@@ -1095,7 +1095,7 @@ class WorkflowHelperTest(TempDir):
         # A release whose archive is not (fully) attached yet is left for the next poll.
         pending = [{"tag_name": "v1.5.0", "published_at": new, "assets": []},
                    {"tag_name": "v1.6.0", "published_at": new,
-                    "assets": [{"name": "omniabus.bus-linz-ag-1.6.0.zip", "state": "starter"}]},
+                    "assets": [{"name": "omniabus.bus-linz-ag-1.6.0.zip", "state": "open"}]},
                    {"tag_name": "v1.7.0", "published_at": new,
                     "assets": [{"name": "omniabus.bus-linz-ag-1.7.0.zip", "state": "uploaded"}]}]
         with unittest.mock.patch.object(oi, "_api_json", lambda url, token: pending):
