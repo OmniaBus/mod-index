@@ -613,7 +613,9 @@ def _zip_structure_problem(path: Path) -> str | None:
     if comment:
         return "archive comments are not allowed"
     if re.search(rb"PK\x06[\x06\x07]", window):
-        return "ZIP64 records are not allowed (no file may reach 4 GiB, no more than 65535 entries)"
+        return ("ZIP64 records are not allowed (no file may reach 4 GiB, no more than 65535 "
+                "entries); the scan of the last 64 KiB also matches the bytes PK 06 06 / PK 06 07 "
+                "inside file data: if no ZIP64 is involved, change the file order or compression")
     if disk or cd_disk or here != count:
         return "multi-part archives are not allowed"
     if count == 0xFFFF or cd_size == 0xFFFFFFFF or cd_offset == 0xFFFFFFFF:
@@ -643,6 +645,13 @@ def _local_header_problem(path: Path, zi: zipfile.ZipInfo) -> str | None:
     return None
 
 
+def _fold_key(name: str) -> str:
+    """Case-insensitive collision key: casefold (ß -> ss) without the combining marks it can
+    produce (İ -> i + U+0307), so İ and i collide as they do for the game's to_lower()."""
+    return "".join(c for c in unicodedata.normalize("NFC", name).casefold()
+                   if not unicodedata.combining(c))
+
+
 def _has_combining_mark(name: str) -> bool:
     """Decomposed (NFD) names, e.g. from macOS: refused, never normalised (same ranges as the
     game)."""
@@ -666,6 +675,9 @@ def inspect_archive(path: Path, policy: Policy, luac: str | None = None) -> Arch
         return info
     try:
         zf = zipfile.ZipFile(path)
+    except UnicodeDecodeError:
+        p.error(where, "entry names marked as UTF-8 (general purpose flag 11) must be valid UTF-8")
+        return info
     except (zipfile.BadZipFile, OSError) as e:
         p.error(where, f"not a valid zip archive: {e}")
         return info
@@ -707,7 +719,7 @@ def inspect_archive(path: Path, policy: Policy, luac: str | None = None) -> Arch
                 if reason:
                     p.error(loc, f"bad directory name: {reason}")
                     continue
-                key = unicodedata.normalize("NFC", name.rstrip("/")).casefold()
+                key = _fold_key(name.rstrip("/"))
                 if key in explicit_dirs:
                     p.error(loc, f"collides with {explicit_dirs[key]!r} on case-insensitive file systems")
                 elif key in seen:
@@ -719,7 +731,7 @@ def inspect_archive(path: Path, policy: Policy, luac: str | None = None) -> Arch
             if reason:
                 p.error(loc, f"bad path: {reason}")
                 continue
-            key = unicodedata.normalize("NFC", name).casefold()
+            key = _fold_key(name)
             if key in seen:
                 p.error(loc, f"collides with {seen[key]!r} on case-insensitive file systems")
                 continue

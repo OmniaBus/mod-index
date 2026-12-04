@@ -91,6 +91,8 @@ refuse:
 
 - **No archive comment** — the end record must be the last 22 bytes of the file.
 - **No ZIP64** — no file of 4 GiB or more, at most 65535 entries (well above the limits).
+  The check scans the last 64 KiB for the ZIP64 signatures, like the game; in the rare case
+  that file data happens to contain them, change the file order or compression.
 - **Nothing between the central directory and the end record**, and every local header
   must match its central directory entry (name, compression method, sizes).
 - **Names in UTF-8** (general purpose flag 11 set for non-ASCII names), **precomposed (NFC)**:

@@ -1348,7 +1348,22 @@ class InstallerStructureTest(TempDir):
             for name, content in package_files().items():
                 with zf.open(name, "w", force_zip64=True) as f:
                     f.write(content.encode() if isinstance(content, str) else content)
-        self.check(path.read_bytes(), "")
+        self.check(path.read_bytes(), "local header sizes differ")
+        # ZIP64 bytes further back than the record positions (anywhere in the last 64 KiB).
+        self.check(data[:-1024] + b"PK\x06\x06" + data[-1020:], "ZIP64")
+
+    def eocd(self, **fields) -> bytes:
+        data = bytearray(self.archive())
+        names = ("sig", "disk", "cd_disk", "here", "count", "cd_size", "cd_offset", "comment")
+        values = dict(zip(names, oi._EOCD.unpack(data[-22:]))) | fields
+        data[-22:] = oi._EOCD.pack(*(values[n] for n in names))
+        return bytes(data)
+
+    def test_zip64_and_multi_part_end_records(self):
+        self.check(self.eocd(here=0xFFFF, count=0xFFFF), "ZIP64 archives")
+        self.check(self.eocd(cd_offset=0xFFFFFFFF), "ZIP64 archives")
+        self.check(self.eocd(disk=1), "multi-part")
+        self.check(self.eocd(here=1), "multi-part")
 
     def test_gap_before_the_end_record(self):
         data = self.archive()
@@ -1380,6 +1395,15 @@ class InstallerStructureTest(TempDir):
         png = b"\x89PNG\r\n\x1a\n"
         files = package_files() | {"textures/straße.png": png, "textures/STRASSE.png": png}
         self.check(self.archive(files), "case-insensitive")
+        # The game folds with to_lower(): İ becomes i (casefold alone would give i + U+0307).
+        files = package_files() | {"textures/\u0130.png": png, "textures/i.png": png}
+        self.check(self.archive(files), "case-insensitive")
+
+    def test_invalid_utf8_name(self):
+        name = "textures/\u00e9.png"
+        data = self.archive(package_files() | {name: b"\x89PNG\r\n\x1a\n"})
+        bad = data.replace(name.encode(), b"textures/\xff\xfe.png")
+        self.check(bad, "valid UTF-8")
 
     def test_non_ascii_name_without_utf8_flag(self):
         data = bytearray(self.archive(package_files() | {"textures/\u00e9.png": b"\x89PNG\r\n\x1a\n"}))
