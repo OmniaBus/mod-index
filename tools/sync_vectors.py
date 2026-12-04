@@ -21,6 +21,8 @@ import json
 import re
 import subprocess
 import sys
+import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -41,12 +43,19 @@ def sha256(data: bytes) -> str:
 
 def download(ref: str) -> bytes:
     """The upstream file at `ref` (a commit or a branch), over HTTPS from the public repository."""
-    if not REF_RE.fullmatch(ref):
+    if not REF_RE.fullmatch(ref) or ".." in ref or "//" in ref or ref[0] in "/-" or ref.endswith("/"):
         raise SystemExit(f"bad ref {ref!r}")
     url = f"https://raw.githubusercontent.com/{REPOSITORY}/{ref}/{UPSTREAM_PATH}"
     req = urllib.request.Request(url, headers={"User-Agent": "omniabus-mod-index-sync-vectors"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        data = r.read(MAX_BYTES + 1)
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                data = r.read(MAX_BYTES + 1)
+            break
+        except (urllib.error.URLError, TimeoutError, OSError) as e:
+            if attempt == 2:
+                raise SystemExit(f"cannot fetch {url}: {e} (network problem, not a content mismatch)")
+            time.sleep(2 * (attempt + 1))
     if len(data) > MAX_BYTES:
         raise SystemExit(f"{url}: larger than {MAX_BYTES} bytes")
     return data

@@ -411,6 +411,16 @@ class PackTest(TempDir):
         self.assertEqual(info.problems.errors, [])
         self.assertFalse(any(n.startswith(".") for n in info.files))
 
+    def test_refuses_names_the_index_refuses(self):
+        for name in ("textures/t\u00fcr.png", "scripts/PRN .lua", "scripts/a~1.lua", "textures/Door.png"):
+            data = b"\x89PNG\r\n\x1a\n" if name.endswith(".png") else "x"
+            src = self.make_src(package_files() | {name: data})
+            if name == "textures/Door.png":
+                (src / "textures/door.png").write_bytes(data)
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                oi.pack(src, self.tmp / "out", POLICY)
+            shutil.rmtree(src)
+
     def test_refuses_forbidden_files(self):
         src = self.make_src(package_files() | {"plugin.so": b"\x7fELF"})
         with self.assertRaises(ValueError):

@@ -547,7 +547,9 @@ def sha256_file(path: Path) -> str:
 # the game's package_archive.gd): Unicode case folding and normalisation differ between file
 # systems, so names that need either are refused rather than interpreted.
 PORTABLE_SEGMENT_RE = re.compile(r"[A-Za-z0-9._+-][A-Za-z0-9._+ -]*")
-# Windows ignores the trailing spaces of the stem: "PRN .txt" is the printer too.
+# Windows ignores the trailing spaces of the stem: "PRN .txt" is the printer too. CONIN$ and
+# CONOUT$ cannot get past PORTABLE_SEGMENT_RE ('$'); they stay listed to mirror the game's list
+# (defence in depth if the segment rule is ever widened).
 WINDOWS_RESERVED_RE = re.compile(r"(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9]|CONIN\$|CONOUT\$)")
 
 
@@ -1000,9 +1002,16 @@ def pack(src: Path, out_dir: Path, policy: Policy) -> Path:
             rel = full.relative_to(src).as_posix()
             if full.is_symlink() or not full.is_file():
                 raise ValueError(f"{rel}: only regular files can be packed")
+            reason = _path_ok(rel)
+            if reason:
+                raise ValueError(f"{rel}: bad path: {reason}")
             if not _ext_allowed(rel, policy):
                 raise ValueError(f"{rel}: file type not allowed in packages")
             files.append(rel)
+    folded: dict[str, str] = {}
+    for rel in files:
+        if folded.setdefault(rel.lower(), rel) != rel:
+            raise ValueError(f"{rel}: collides with {folded[rel.lower()]!r} on case-insensitive file systems")
     out_dir.mkdir(parents=True, exist_ok=True)
     out = out_dir / f"{pid}-{ver}.zip"
     tmp = out.with_suffix(".zip.tmp")
