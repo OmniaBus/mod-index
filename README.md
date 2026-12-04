@@ -102,6 +102,8 @@ an artifact of the run). Entries can be added by hand-made pull requests: genera
       before it expires). Note the **Access Key ID**, the **Secret Access Key** and the
       **S3 endpoint** `https://<account-id>.r2.cloudflarestorage.com`. The token must not
       have access to the world bucket (`omniabus-cdn`) or account-level admin rights.
+      Object Read & Write is enough: `publish` never creates or checks the bucket
+      (rclone's `no_check_bucket`).
 2. **GitHub environment `publish`** (*Settings → Environments → New environment*):
    - Deployment branches and tags: **Selected branches → `main`** only.
    - Optional: required reviewers (then every publish waits for an approval).
