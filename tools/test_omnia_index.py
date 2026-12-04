@@ -1365,6 +1365,11 @@ class InstallerStructureTest(TempDir):
         self.check(self.eocd(disk=1), "multi-part")
         self.check(self.eocd(here=1), "multi-part")
 
+    def test_end_record_count_matches_the_central_directory(self):
+        n = len(package_files())
+        for count in (n - 1, n + 1):
+            self.check(self.eocd(here=count, count=count), "the end record counts")
+
     def test_gap_before_the_end_record(self):
         data = self.archive()
         self.check(data[:-22] + b"\0\0\0\0" + data[-22:], "between the central directory")

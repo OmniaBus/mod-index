@@ -683,6 +683,15 @@ def inspect_archive(path: Path, policy: Policy, luac: str | None = None) -> Arch
         return info
     with zf:
         entries = zf.infolist()
+        # The game walks exactly the end record's entry count; Python reads by cd_size. Both
+        # must see the same entries.
+        with open(path, "rb") as f:
+            f.seek(size - _EOCD.size)
+            count = _EOCD.unpack(f.read(_EOCD.size))[4]
+        if len(entries) != count:
+            p.error(where, f"the end record counts {count} entries, the central directory has "
+                           f"{len(entries)}")
+            return info
         if len(entries) > lim["max_files"]:
             p.error(where, f"{len(entries)} entries, limit {lim['max_files']}")
             return info
