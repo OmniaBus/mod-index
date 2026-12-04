@@ -48,12 +48,24 @@ jobs:
       - name: Install the Lua compiler (parse-only script check)
         run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends lua5.4
 
+      # Bootstrap only: the very first pull request (base = the initial commit) brings the
+      # tools and policy themselves, so they come from the PR. Once tools/ is on main this
+      # never happens again (the ruleset forbids deleting it without code-owner review).
+      - name: Choose the trusted tools
+        run: |
+          if [ -f base/tools/omnia_index.py ] && [ -d base/policy ]; then
+            echo "TRUSTED=base" >> "$GITHUB_ENV"
+          else
+            echo "::warning title=Bootstrap::The base commit has no tools/policy: using the pull request's own. Only valid for the first pull request."
+            echo "TRUSTED=pr" >> "$GITHUB_ENV"
+          fi
+
       - name: Entries, immutability, namespaces, releases, archives, licences, scripts
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           mkdir -p "$RUNNER_TEMP/review"
-          python3 base/tools/omnia_index.py --policy base/policy verify-changed \
+          python3 "$TRUSTED/tools/omnia_index.py" --policy "$TRUSTED/policy" verify-changed \
             --root pr --base base --download "$RUNNER_TEMP/dl" --luac luac5.4 \
             --unpack "$RUNNER_TEMP/packages" --summary "$RUNNER_TEMP/review/review.md"
 
@@ -129,7 +141,7 @@ jobs:
       - name: Index preview
         run: |
           mkdir -p "$RUNNER_TEMP/index-preview"
-          python3 base/tools/omnia_index.py --policy base/policy build-index --root pr \
+          python3 "$TRUSTED/tools/omnia_index.py" --policy "$TRUSTED/policy" build-index --root pr \
             --out "$RUNNER_TEMP/index-preview/index.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
