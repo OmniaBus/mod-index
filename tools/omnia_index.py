@@ -568,6 +568,18 @@ def _path_ok(name: str) -> str | None:
     return None
 
 
+def _zip64_extra(extra: bytes) -> bool:
+    """True if a zip extra field holds a ZIP64 record (0x0001). Python substitutes the real
+    sizes for the 0xFFFFFFFF sentinels; the game refuses such entries."""
+    i = 0
+    while i + 4 <= len(extra):
+        tag, size = struct.unpack_from("<HH", extra, i)
+        if tag == 0x0001:
+            return True
+        i += 4 + size
+    return False
+
+
 def _unicode_path_extra(extra: bytes) -> bool:
     """True if a zip extra field holds an Info-ZIP Unicode Path/Comment record (0x7075,
     0x6375). Tools disagree on whether they use it or the raw name, so the name the index
@@ -718,10 +730,17 @@ def inspect_archive(path: Path, policy: Policy, luac: str | None = None) -> Arch
             if problem:
                 p.error(loc, problem)
                 continue
+            if _zip64_extra(zi.extra):
+                p.error(loc, "ZIP64 entries are not allowed")
+                continue
             if zi.is_dir():
-                # Directory entries get the game installer's rules too: the raw name (with its
-                # trailing "/") within 256 bytes, no case-insensitive duplicate, no file of
-                # the same name.
+                # Directory entries get the game installer's rules too: a directory mode (or
+                # none), the raw name (with its trailing "/") within 256 bytes, no
+                # case-insensitive duplicate, no file of the same name.
+                dir_mode = zi.external_attr >> 16 if zi.create_system == 3 else 0
+                if stat.S_IFMT(dir_mode) not in (0, stat.S_IFDIR):
+                    p.error(loc, "not a directory (only real directory entries are allowed)")
+                    continue
                 reason = _path_ok(name.rstrip("/"))
                 if not reason and len(name.encode()) > 256:
                     reason = "empty or longer than 256 bytes"

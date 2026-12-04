@@ -1352,6 +1352,30 @@ class InstallerStructureTest(TempDir):
         # ZIP64 bytes further back than the record positions (anywhere in the last 64 KiB).
         self.check(data[:-1024] + b"PK\x06\x06" + data[-1020:], "ZIP64")
 
+    def test_zip64_extra_field(self):
+        path = self.tmp / "x.zip"
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
+            for name, content in package_files().items():
+                zi = zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))
+                zi.compress_type = zipfile.ZIP_DEFLATED
+                if name == "vehicle.toml":
+                    zi.extra = struct.pack("<HHQ", 0x0001, 8, len(content))
+                zf.writestr(zi, content)
+        self.check(path.read_bytes(), "ZIP64 entries")
+
+    def test_directory_entry_must_be_a_directory(self):
+        path = self.tmp / "d.zip"
+        with zipfile.ZipFile(path, "w") as zf:
+            for name, content in package_files().items():
+                zf.writestr(name, content)
+            zi = zipfile.ZipInfo("scripts/")
+            zi.create_system = 3
+            zi.external_attr = (stat.S_IFLNK | 0o777) << 16
+            zf.writestr(zi, b"")
+        self.check(path.read_bytes(), "not a directory")
+        ok = self.archive(package_files() | {"scripts/": b""})
+        self.check(ok, None)
+
     def eocd(self, **fields) -> bytes:
         data = bytearray(self.archive())
         names = ("sig", "disk", "cd_disk", "here", "count", "cd_size", "cd_offset", "comment")
