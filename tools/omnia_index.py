@@ -557,6 +557,8 @@ def _path_ok(name: str) -> str | None:
         return "no control or format characters"
     if any(part.endswith((" ", ".")) for part in parts):
         return "no segment may end in a space or '.' (Windows)"
+    if any(re.search(r"~[0-9]", part) for part in parts):
+        return "no Windows short-name aliases (~1, e.g. DOORS~1.LUA)"
     if any(ch in name for ch in '<>"|?*'):
         return "no characters Windows refuses (< > \" | ? *)"
     for part in parts:
@@ -590,6 +592,64 @@ def _ext_allowed(name: str, policy: Policy) -> bool:
         and (suffix in LICENSE_TEXT_SUFFIXES or bool(SPDX_VERSION_TAIL_RE.fullmatch(suffix))))
 
 
+# Archive structure the game installer accepts (omniabus game/mods/package_archive.gd). Its
+# reader (minizip) takes the last end record it finds and prefers ZIP64 records, so anything
+# that could make it read another central directory than the one checked here is refused.
+_EOCD = struct.Struct("<IHHHHIIH")          # end of central directory record, 22 bytes
+_LOCAL = struct.Struct("<IHHHHHIIIHH")      # local file header, 30 bytes
+
+
+def _zip_structure_problem(path: Path) -> str | None:
+    size = path.stat().st_size
+    with open(path, "rb") as f:
+        if size < _EOCD.size:
+            return "not a valid zip archive"
+        f.seek(max(0, size - 0x10000))
+        window = f.read()
+    sig, disk, cd_disk, here, count, cd_size, cd_offset, comment = _EOCD.unpack(window[-_EOCD.size:])
+    if sig != 0x06054B50:
+        return ("not a valid zip archive, or it has an archive comment (the end record must be "
+                "the last 22 bytes)")
+    if comment:
+        return "archive comments are not allowed"
+    if re.search(rb"PK\x06[\x06\x07]", window):
+        return "ZIP64 records are not allowed (no file may reach 4 GiB, no more than 65535 entries)"
+    if disk or cd_disk or here != count:
+        return "multi-part archives are not allowed"
+    if count == 0xFFFF or cd_size == 0xFFFFFFFF or cd_offset == 0xFFFFFFFF:
+        return "ZIP64 archives are not allowed"
+    if cd_offset + cd_size != size - _EOCD.size:
+        return "no data may sit between the central directory and the end record"
+    return None
+
+
+def _local_header_problem(path: Path, zi: zipfile.ZipInfo) -> str | None:
+    """The local header must agree with the central directory (name, method and, unless a
+    data descriptor follows, sizes), so a reader cannot be pointed at other data."""
+    with open(path, "rb") as f:
+        f.seek(zi.header_offset)
+        head = f.read(_LOCAL.size)
+        if len(head) < _LOCAL.size:
+            return "damaged local header"
+        sig, _ver, flags, method, _t, _d, _crc, csize, usize, nlen, _xlen = _LOCAL.unpack(head)
+        name = f.read(nlen)
+    raw = zi.orig_filename.encode("utf-8" if zi.flag_bits & 0x800 else "cp437")
+    if sig != 0x04034B50:
+        return "damaged local header"
+    if name != raw or method != zi.compress_type:
+        return "local header differs from the central directory"
+    if not flags & 0x8 and (csize != zi.compress_size or usize != zi.file_size):
+        return "local header sizes differ from the central directory"
+    return None
+
+
+def _has_combining_mark(name: str) -> bool:
+    """Decomposed (NFD) names, e.g. from macOS: refused, never normalised (same ranges as the
+    game)."""
+    return any(0x300 <= o <= 0x36F or 0x1AB0 <= o <= 0x1AFF or 0x1DC0 <= o <= 0x1DFF
+               or 0x20D0 <= o <= 0x20FF or 0xFE20 <= o <= 0xFE2F for o in map(ord, name))
+
+
 def inspect_archive(path: Path, policy: Policy, luac: str | None = None) -> ArchiveInfo:
     p = Problems()
     where = path.name
@@ -599,6 +659,10 @@ def inspect_archive(path: Path, policy: Policy, luac: str | None = None) -> Arch
     lim = policy.limits
     if size > lim["max_archive_bytes"]:
         p.error(where, f"archive is {size} bytes, limit {lim['max_archive_bytes']}")
+        return info
+    problem = _zip_structure_problem(path)
+    if problem:
+        p.error(where, problem)
         return info
     try:
         zf = zipfile.ZipFile(path)
@@ -621,6 +685,17 @@ def inspect_archive(path: Path, policy: Policy, luac: str | None = None) -> Arch
             if zi.orig_filename != name or _unicode_path_extra(zi.extra):
                 p.error(loc, "the stored name differs from the Unicode path record; store names as "
                              "UTF-8 (general purpose flag 11) without a 0x7075 extra field")
+                continue
+            if not name.isascii() and not zi.flag_bits & 0x800:
+                p.error(loc, "non-ASCII names must be stored as UTF-8 (general purpose flag 11)")
+                continue
+            if _has_combining_mark(name):
+                p.error(loc, "decomposed characters (combining marks, e.g. from macOS) are not "
+                             "allowed in names; use precomposed (NFC) names")
+                continue
+            problem = _local_header_problem(path, zi)
+            if problem:
+                p.error(loc, problem)
                 continue
             if zi.is_dir():
                 # Directory entries get the game installer's rules too: the raw name (with its

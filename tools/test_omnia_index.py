@@ -1311,5 +1311,86 @@ class RepositoryTest(unittest.TestCase):
             v.validate(json.loads(f.read_text("utf-8")))
 
 
+class InstallerStructureTest(TempDir):
+    """Archive structures the game installer (omniabus game/mods/package_archive.gd) refuses."""
+
+    def archive(self, files=None) -> bytes:
+        path = write_zip(self.tmp / "base.zip", package_files() if files is None else files)
+        return path.read_bytes()
+
+    def check(self, data: bytes, text: str | None):
+        path = self.tmp / "omniabus.bus-linz-ag-1.0.0.zip"
+        path.write_bytes(data)
+        errors = oi.inspect_archive(path, POLICY).problems.errors
+        if text is None:
+            self.assertEqual(errors, [])
+        else:
+            self.assertTrue(any(text in e for e in errors), f"no error containing {text!r} in {errors}")
+
+    def test_compliant_archive_passes(self):
+        self.check(self.archive(), None)
+
+    def test_archive_comment(self):
+        path = self.tmp / "c.zip"
+        with zipfile.ZipFile(path, "w") as zf:
+            for name, data in package_files().items():
+                zf.writestr(name, data)
+            zf.comment = b"hello"
+        self.check(path.read_bytes(), "archive comment")
+
+    def test_zip64_records(self):
+        data = self.archive()
+        # A ZIP64 end-of-central-directory locator in the last 64 KiB.
+        locator = b"PK\x06\x07" + b"\0" * 16
+        self.check(data[:-22] + locator + data[-22:], "ZIP64")
+        path = self.tmp / "z.zip"
+        with zipfile.ZipFile(path, "w") as zf:
+            for name, content in package_files().items():
+                with zf.open(name, "w", force_zip64=True) as f:
+                    f.write(content.encode() if isinstance(content, str) else content)
+        self.check(path.read_bytes(), "")
+
+    def test_gap_before_the_end_record(self):
+        data = self.archive()
+        self.check(data[:-22] + b"\0\0\0\0" + data[-22:], "between the central directory")
+
+    def test_local_header_differs(self):
+        data = bytearray(self.archive())
+        at = data.index(b"PK\x03\x04")
+        name_at = at + 30
+        data[name_at] ^= 0x20  # "package.toml" -> "Package.toml" in the local header only
+        self.check(bytes(data), "local header differs")
+        data = bytearray(self.archive())
+        struct.pack_into("<I", data, at + 22, 1)  # uncompressed size in the local header
+        self.check(bytes(data), "local header sizes differ")
+
+    def test_combining_marks_refused(self):
+        files = package_files() | {"textures/tu\u0308r.png": b"\x89PNG\r\n\x1a\n"}
+        self.check(self.archive(files), "combining marks")
+        files = package_files() | {"textures/t\u00fcr.png": b"\x89PNG\r\n\x1a\n"}
+        self.check(self.archive(files), None)
+
+    def test_windows_short_name_aliases(self):
+        for name in ("scripts/DOORS~1.lua", "tex~2/a.png"):
+            data = b"\x89PNG\r\n\x1a\n" if name.endswith(".png") else "x"
+            self.check(self.archive(package_files() | {name: data}), "short-name")
+        self.check(self.archive(package_files() | {"README~notes.txt": "x"}), None)
+
+    def test_sharp_s_case_collision(self):
+        png = b"\x89PNG\r\n\x1a\n"
+        files = package_files() | {"textures/straße.png": png, "textures/STRASSE.png": png}
+        self.check(self.archive(files), "case-insensitive")
+
+    def test_non_ascii_name_without_utf8_flag(self):
+        data = bytearray(self.archive(package_files() | {"textures/\u00e9.png": b"\x89PNG\r\n\x1a\n"}))
+        for sig, flag_at in ((b"PK\x03\x04", 6), (b"PK\x01\x02", 8)):
+            i = data.find(sig)
+            while i != -1:
+                flags = struct.unpack_from("<H", data, i + flag_at)[0]
+                struct.pack_into("<H", data, i + flag_at, flags & ~0x800)
+                i = data.find(sig, i + 4)
+        self.check(bytes(data), "non-ASCII names must be stored as UTF-8")
+
+
 if __name__ == "__main__":
     unittest.main()
