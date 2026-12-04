@@ -113,8 +113,52 @@ jobs:
           retention-days: 3
           if-no-files-found: error
 
-  open-pr:
+  # Without the index bot (GitHub App) nothing can open the pull request. That is "not set up
+  # yet", not a failed listing: no listing-failed issue (the poll would skip the release
+  # forever); the checked entry stays an artifact of this run for a maintainer to commit.
+  bot:
     needs: inspect
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    environment: index-bot
+    permissions: {}
+    outputs:
+      configured: ${{ steps.check.outputs.configured }}
+    steps:
+      - id: check
+        env:
+          HAS_APP_ID: ${{ vars.INDEX_BOT_APP_ID != '' }}
+          HAS_KEY: ${{ secrets.INDEX_BOT_PRIVATE_KEY != '' }}
+        run: |
+          if [ "$HAS_APP_ID" = true ] && [ "$HAS_KEY" = true ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  no-bot:
+    needs: [inspect, bot]
+    if: needs.bot.outputs.configured != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ github.event.issue.number }}
+          ARTIFACT: ${{ needs.inspect.outputs.artifact }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          msg="The release passed the checks, but the index bot is not set up yet, so no pull request was opened. A maintainer will commit the checked entry (artifact ${ARTIFACT} of $RUN_URL) by hand."
+          echo "::warning title=Index bot not configured::Environment 'index-bot' lacks variable INDEX_BOT_APP_ID or secret INDEX_BOT_PRIVATE_KEY. The checked entry is in the artifact ${ARTIFACT}; commit it in a pull request by hand."
+          if [ -n "$ISSUE" ]; then
+            gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY" --body "$msg"
+          fi
+
+  open-pr:
+    needs: [inspect, bot]
+    if: needs.bot.outputs.configured == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     # Environment secrets: INDEX_BOT_PRIVATE_KEY; variable INDEX_BOT_APP_ID.
@@ -133,19 +177,6 @@ jobs:
         with:
           name: ${{ needs.inspect.outputs.artifact }}
           path: ${{ runner.temp }}/in
-
-      # Without the bot the checked entry stays an artifact of this run: a maintainer can
-      # commit it by hand (README.md, "Maintainer setup").
-      - name: Index bot configured?
-        env:
-          HAS_APP_ID: ${{ vars.INDEX_BOT_APP_ID != '' }}
-          HAS_KEY: ${{ secrets.INDEX_BOT_PRIVATE_KEY != '' }}
-          ARTIFACT: ${{ needs.inspect.outputs.artifact }}
-        run: |
-          if [ "$HAS_APP_ID" != true ] || [ "$HAS_KEY" != true ]; then
-            echo "::error title=Index bot not configured::Environment 'index-bot' lacks variable INDEX_BOT_APP_ID or secret INDEX_BOT_PRIVATE_KEY. The checked entry is in the artifact ${ARTIFACT}; commit it in a pull request by hand."
-            exit 1
-          fi
 
       - name: Re-validate and place the entry (trusted tools, no token yet)
         id: place

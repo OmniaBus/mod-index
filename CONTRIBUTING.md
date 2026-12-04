@@ -32,7 +32,7 @@ and the archive's sha256. After review, the archive is mirrored to
   licence/readme files (`LICENSE`, `README`, `CREDITS`, `NOTICE`, `AUTHORS`, `COPYING`). No
   Godot resources, no executables, no nested archives, no Lua bytecode, no symlinks. Images
   in the model: PNG, JPEG or WebP (no KTX2). Limits: 256 MiB per archive, 512 MiB unpacked,
-  4096 files, 256 KiB per Lua script ([`policy/limits.toml`](policy/limits.toml)).
+  2000 files, 256 KiB per Lua script ([`policy/limits.toml`](policy/limits.toml)).
 - **Lua scripts** may only use the script API (ADR 0013): the safe standard functions
   (`math`, `string`, `table`, `utf8`, `pairs`, `pcall`, …) and the game's `vehicle`, `timer`
   and `omnia`. `io`, `os`, `debug`, `load`, `require`, `dofile` and friends do not exist in
@@ -84,13 +84,8 @@ changed asset fails verification.
 
 ## 4. Submit it
 
-**First listing of a package** — open the issue form *List a package release*
-(*Issues → New issue*) with your repository URL and the release tag. The index helper
-downloads the asset, checks it and opens a pull request with the generated entry. Only the
-repository owner (or a public member of the owning organisation) can request a listing.
-
-**By hand** (works always, e.g. while the index helper is not set up yet): generate the entry
-with the tools and open a pull request with just that file:
+**By hand** (always works; today the way to go, while the index bot is not set up): generate
+the entry with the tools of this repository and open a pull request with just that file:
 
 ```sh
 export GITHUB_TOKEN=...   # any token; raises the GitHub API rate limit
@@ -99,12 +94,18 @@ python3 tools/omnia_index.py entry /tmp/rel/jane.citaro-g-1.0.0.zip --source /tm
 # -> packages/jane/jane.citaro-g/1.0.0.json
 ```
 
+**Issue form** — *Issues → New issue → List a package release* with your repository URL and
+the release tag. The index helper downloads the asset, checks it and (once the index bot
+is set up) opens the pull request with the generated entry; until then it only reports the
+check result on the issue and a maintainer commits the entry. Only the repository owner
+(or a public member of the owning organisation) can request a listing.
+
 A first listing of a new publisher also needs `namespaces/<publisher>.toml` (maintainers
 add it in review; see [`namespaces/omniabus.toml`](namespaces/omniabus.toml)).
 
 **New versions** of a listed package: publish the release; the hourly poll of listed
-repositories opens the pull request (once enabled — until then use the issue form or the
-manual way).
+repositories opens the pull request (once enabled — until then the manual way or the issue
+form).
 
 Never edit generated entry fields by hand: CI regenerates the entry from the release and
 rejects any difference.

@@ -11,8 +11,8 @@
 # opaque bytes and accepts them only if size and sha256 equal the entry. It restores no
 # caches and downloads no artifacts of other workflows (no cache/artifact poisoning).
 #
-# Without CDN credentials (the `publish` environment lacks a variable or secret below) and in
-# dry-run mode (manual run with `dry-run`), nothing is uploaded or deleted: the job still
+# Without CDN configuration (none of the variables and secrets below; a partial configuration
+# fails the run) and in dry-run mode (manual run with `dry-run`), nothing is uploaded or deleted: the job still
 # checks the entries, downloads and verifies every archive and builds the index, then
 # attaches it as the artifact `index-dry-run` (index.json + the list of CDN changes it would
 # make). Setup: README.md, "Maintainer setup".
@@ -82,11 +82,15 @@ jobs:
           if [ "$DRY_RUN" = true ]; then
             echo "::notice title=Dry run::Requested dry run: nothing is uploaded or deleted; the index is attached as the artifact index-dry-run."
             echo "live=false" >> "$GITHUB_OUTPUT"
-          elif [ "${#missing[@]}" -gt 0 ]; then
-            printf -v list '%s, ' "${missing[@]}"
-            list=${list%, }
-            echo "::notice title=CDN not configured, dry run::Environment 'publish' lacks ${list}. Nothing is uploaded or deleted; the index is attached as the artifact index-dry-run. Setup: README.md, Maintainer setup."
+          elif [ "${#missing[@]}" -eq 5 ]; then
+            echo "::notice title=CDN not configured, dry run::Environment 'publish' has none of the CDN variables and secrets. Nothing is uploaded or deleted; the index is attached as the artifact index-dry-run. Setup: README.md, Maintainer setup."
             echo "live=false" >> "$GITHUB_OUTPUT"
+          elif [ "${#missing[@]}" -gt 0 ]; then
+            # Half a configuration is a mistake, not "not set up yet": fail loudly, or
+            # withdrawals (takedowns) would silently never reach the CDN.
+            printf -v list '%s, ' "${missing[@]}"
+            echo "::error title=CDN partly configured::Environment 'publish' lacks ${list%, }. Set all five or none (README.md, Maintainer setup)."
+            exit 1
           else
             echo "live=true" >> "$GITHUB_OUTPUT"
           fi

@@ -189,19 +189,22 @@ jobs:
   # One stable check name for the ruleset (matrix job names change with the packages).
   load-test-result:
     name: load test
-    needs: [entries, load-test]
+    needs: [entries, stage, load-test]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
       - env:
           ENTRIES: ${{ needs.entries.result }}
+          PACKAGES: ${{ needs.entries.outputs.packages }}
+          STAGE: ${{ needs.stage.result }}
           LOAD: ${{ needs.load-test.result }}
         run: |
-          echo "entries: $ENTRIES, load test: $LOAD"
+          echo "entries: $ENTRIES, packages: $PACKAGES, stage: $STAGE, load test: $LOAD"
           [ "$ENTRIES" = success ] || exit 1
-          # skipped = no new package in this pull request
-          [ "$LOAD" = success ] || [ "$LOAD" = skipped ]
+          # Skipping is only fine when this pull request adds no package.
+          [ "$PACKAGES" = "[]" ] && exit 0
+          [ "$STAGE" = success ] && [ "$LOAD" = success ]
 
   tools:
     # Unit tests of the PR's own tools (meaningful for maintainer PRs that change them), plus

@@ -1190,6 +1190,14 @@ class RepositoryTest(unittest.TestCase):
         for name in ("package.toml", "model.glb", "scripts/main.lua", "LICENSE", "README.md"):
             self.assertTrue(oi._ext_allowed(name, REPO_POLICY), name)
 
+    def test_limits_within_the_game_installer(self):
+        # fetch_official_packages.py: MAX_ARCHIVE, MAX_UNPACKED, MAX_FILES, MAX_RATIO.
+        lim = REPO_POLICY.limits
+        self.assertLessEqual(lim["max_archive_bytes"], 256 * 1024 * 1024)
+        self.assertLessEqual(lim["max_unpacked_bytes"], 512 * 1024 * 1024)
+        self.assertLessEqual(lim["max_files"], 2000)
+        self.assertLessEqual(lim["max_ratio"], 200)
+
     def test_types_and_kinds(self):
         self.assertEqual(REPO_POLICY.types, {"vehicle"})
         self.assertEqual(REPO_POLICY.kinds.get("vehicle"), {"bus"})

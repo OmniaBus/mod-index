@@ -67,11 +67,12 @@ package. Listing rules: [POLICY.md](POLICY.md).
 
 `publish` runs on pushes to `main` that touch entries, withdrawals, namespaces or policy,
 weekly, and by hand. It needs the CDN credentials of the `publish` environment (below).
-**Without them it does not fail:** it posts a notice naming the missing variables/secrets
-and runs as a **dry run** — entries checked, every archive downloaded and verified, the
+**Without any of them it does not fail:** it posts a notice and runs as a **dry run** — entries checked, every archive downloaded and verified, the
 index built, nothing uploaded or deleted. The would-be `index.json` and a list of the CDN
 changes are attached as the artifact **`index-dry-run`**. A dry run can also be requested
-with *Actions → publish → Run workflow → dry-run*.
+with *Actions → publish → Run workflow → dry-run*. A **partial** configuration (some of the
+five variables/secrets set, others missing) fails the run with the missing names, so a typo
+can never silently stop publishing or withdrawals.
 
 Locally:
 
@@ -85,8 +86,10 @@ GITHUB_TOKEN=... python3 tools/omnia_index.py verify-entry \
 ## Maintainer setup
 
 Steps that need an owner of the `OmniaBus` organisation. Until they are done, pull request
-checks work, `publish` dry-runs, and the index helper stops with a clear error (entries can
-be added by hand-made pull requests: generate them with `omnia_index.py fetch` + `entry`).
+checks work, `publish` dry-runs, and the index helper checks a requested release but opens
+no pull request (a warning, plus a comment on the listing-request issue; the checked entry is
+an artifact of the run). Entries can be added by hand-made pull requests: generate them with
+`omnia_index.py fetch` + `entry` (CONTRIBUTING.md).
 
 1. **Cloudflare R2 (CDN, ADR 0016).**
    1. R2 → create bucket **`omniabus-mods`**.
@@ -126,8 +129,11 @@ be added by hand-made pull requests: generate them with `omnia_index.py fetch` +
    metadata (read). Environment **`index-bot`** (deployment branches: `main`) with variable
    `INDEX_BOT_APP_ID` and secret `INDEX_BOT_PRIVATE_KEY`. Then set the **repository
    variable** `INDEX_POLL` = `true` to turn on the hourly poll of listed repositories.
-7. **Optional variables:** `GAME_REF` (repository variable) pins the omniabus branch, tag or
-   commit used for the validators and the load test (default `main`).
+7. **Optional variables:** `GAME_REF` (repository variable) selects the omniabus branch, tag
+   or commit whose validators and game build the checks use (default `main`). The load
+   test's workflow file itself is always `check-package.yml@main` (a `uses:` reference
+   cannot come from a variable); pin it to a commit in `validate.yml` if `main` of the game
+   should no longer be trusted implicitly.
 
 ## Licence
 

@@ -72,7 +72,7 @@ DEFAULT_LIMITS = {
     "max_archive_bytes": 256 * 2**20,
     "max_unpacked_bytes": 512 * 2**20,
     "max_file_bytes": 256 * 2**20,
-    "max_files": 4096,
+    "max_files": 2000,
     "max_ratio": 200,
     "max_manifest_bytes": 64 * 2**10,
     "max_script_bytes": 256 * 2**10,
