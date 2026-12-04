@@ -261,8 +261,11 @@ jobs:
           fi
 
   report-failure:
-    needs: [inspect, open-pr]
-    if: failure()
+    needs: [inspect, bot, open-pr]
+    # Only a failed check or a failed pull request is a failed listing. A failing `bot` gate
+    # (e.g. the index-bot environment refuses a non-main ref) is a setup problem: no issue,
+    # or the poll would skip this release forever.
+    if: always() && (needs.inspect.result == 'failure' || needs.open-pr.result == 'failure')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

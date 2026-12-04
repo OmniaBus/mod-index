@@ -15,10 +15,34 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  find:
+  # Without the index bot nothing records a polled release (no branch, no issue), so every
+  # run would download the same archives again: polling waits for the bot.
+  bot:
     # The hourly run is off until the index bot exists (README.md, "Maintainer setup"): set
-    # the repository variable INDEX_POLL to "true". Manual runs always work.
+    # the repository variable INDEX_POLL to "true". Manual runs only need the bot.
     if: github.event_name == 'workflow_dispatch' || vars.INDEX_POLL == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    environment: index-bot
+    permissions: {}
+    outputs:
+      configured: ${{ steps.check.outputs.configured }}
+    steps:
+      - id: check
+        env:
+          HAS_APP_ID: ${{ vars.INDEX_BOT_APP_ID != '' }}
+          HAS_KEY: ${{ secrets.INDEX_BOT_PRIVATE_KEY != '' }}
+        run: |
+          if [ "$HAS_APP_ID" = true ] && [ "$HAS_KEY" = true ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning title=Index bot not configured::Polling needs the index bot (environment 'index-bot': INDEX_BOT_APP_ID, INDEX_BOT_PRIVATE_KEY)."
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  find:
+    needs: bot
+    if: needs.bot.outputs.configured == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

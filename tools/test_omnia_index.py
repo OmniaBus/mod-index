@@ -305,6 +305,26 @@ class ArchiveTest(TempDir):
             bad = self.inspect(package_files(LICENSE=None) | {name: b"\x89PNG" if name.endswith(".png") else "x"})
             self.assertErrorContains(bad.problems, "licence text is required")
 
+    def test_directory_entries_follow_the_installer(self):
+        ok = self.inspect(package_files() | {"scripts/": b"", "textures/": b""})
+        self.assertEqual(ok.problems.errors, [])
+        for extra, text in (({"Scripts/": b"", "scripts/": b""}, "collides"),
+                            ({"package.toml/": b""}, "same name"),
+                            ({"x" * 256 + "/": b""}, "bad directory name")):
+            bad = self.inspect(package_files() | extra)
+            self.assertErrorContains(bad.problems, text)
+        # A directory entry first, then a file of the same name.
+        bad = self.inspect({"notes.txt/": b""} | package_files() | {"notes.txt": "x"})
+        self.assertErrorContains(bad.problems, "same name")
+
+    def test_text_names_need_a_text_tail(self):
+        for name in ("README.bat", "NOTICE.html", "CREDITS.gd", "LICENSE.exe"):
+            bad = self.inspect(package_files() | {name: "x"})
+            self.assertErrorContains(bad.problems, "file type not allowed")
+        for name in ("CREDITS", "NOTICE.txt", "AUTHORS.md", "LICENSE-CC-BY-SA-4.0", "LICENSE-MIT"):
+            ok = self.inspect(package_files(LICENSE=None) | {"LICENSE.txt": "MIT", name: "x"})
+            self.assertEqual(ok.problems.errors, [], name)
+
     def test_manifest_errors(self):
         bad = MANIFEST.replace('license = "MIT AND CC-BY-SA-4.0"', 'license = "CC-BY-NC-4.0"')
         self.assertErrorContains(self.inspect(package_files(**{"package.toml": bad})).problems,
@@ -1197,6 +1217,31 @@ class RepositoryTest(unittest.TestCase):
         self.assertLessEqual(lim["max_unpacked_bytes"], 512 * 1024 * 1024)
         self.assertLessEqual(lim["max_files"], 2000)
         self.assertLessEqual(lim["max_ratio"], 200)
+
+    def test_against_the_game_installer_source(self):
+        """With OMNIA_GAME_TOOLS (CI: the game's tools/ directory) the copied constants are
+        compared with the installer itself, so a change there is noticed here."""
+        tools = os.environ.get("OMNIA_GAME_TOOLS")
+        if not tools:
+            skip_or_fail("OMNIA_GAME_TOOLS not set")
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("fetch_official_packages",
+                                                      Path(tools) / "fetch_official_packages.py")
+        game = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(game)
+        self.assertEqual(REPO_POLICY.extensions, set(game.ALLOWED_SUFFIXES))
+        self.assertEqual(oi.DEFAULT_EXTENSIONS, set(game.ALLOWED_SUFFIXES))
+        lim = REPO_POLICY.limits
+        self.assertLessEqual(lim["max_archive_bytes"], game.MAX_ARCHIVE)
+        self.assertLessEqual(lim["max_unpacked_bytes"], game.MAX_UNPACKED)
+        self.assertLessEqual(lim["max_files"], game.MAX_FILES)
+        self.assertLessEqual(lim["max_ratio"], game.MAX_RATIO)
+        # Everything the index accepts by name, the game accepts too.
+        for name in ("LICENSE", "LICENSE.txt", "LICENSE-MIT", "LICENSE-CC-BY-SA-4.0", "COPYING",
+                     "CREDITS.md", "README", "NOTICE.txt", "AUTHORS", "LICENCE.md",
+                     "LICENSES/MIT.txt", "README.bat", "license", "Readme"):
+            if oi._ext_allowed(name, REPO_POLICY):
+                self.assertTrue(game.allowed_file(name), name)
 
     def test_types_and_kinds(self):
         self.assertEqual(REPO_POLICY.types, {"vehicle"})

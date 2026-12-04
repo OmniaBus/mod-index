@@ -81,10 +81,8 @@ DEFAULT_LIMITS = {
 # Files a package may contain, by lowercase extension. Everything else is refused: in
 # particular Godot resources (.tscn/.tres/.res/.scn/.gd/.pck) can embed GDScript and would
 # turn "load a model" into "run code", and native libraries need no explanation.
-DEFAULT_EXTENSIONS = {
-    ".toml", ".lua", ".glb", ".gltf", ".bin", ".png", ".jpg", ".jpeg", ".webp", ".ktx2",
-    ".ogg", ".wav", ".md", ".txt", ".json",
-}
+# The game installer's ALLOWED_SUFFIXES (omniabus tools/fetch_official_packages.py).
+DEFAULT_EXTENSIONS = {".toml", ".lua", ".glb", ".png", ".jpg", ".jpeg", ".webp", ".md", ".txt"}
 # Licence, credit and readme texts with any (or no) suffix, at any level: exactly the game
 # installer's rule (omniabus tools/fetch_official_packages.py, ALLOWED_NAMES), so the index
 # never lists an archive the game refuses to unpack. Case-sensitive like the game.
@@ -580,7 +578,11 @@ def _unicode_path_extra(extra: bytes) -> bool:
 def _ext_allowed(name: str, policy: Policy) -> bool:
     base = PurePosixPath(name).name
     suffix = PurePosixPath(base).suffix.lower()
-    return suffix in policy.extensions or bool(TEXT_NAME_RE.fullmatch(base))
+    # Text files by name: no suffix, .txt/.md, or an SPDX version tail (LICENSE-CC-BY-SA-4.0).
+    # Stricter than the game (which accepts any tail), so README.bat or NOTICE.html stay out.
+    return suffix in policy.extensions or (
+        bool(TEXT_NAME_RE.fullmatch(base))
+        and (suffix in LICENSE_TEXT_SUFFIXES or bool(re.fullmatch(r"\.[0-9]+", suffix))))
 
 
 def inspect_archive(path: Path, policy: Policy, luac: str | None = None) -> ArchiveInfo:
@@ -605,6 +607,7 @@ def inspect_archive(path: Path, policy: Policy, luac: str | None = None) -> Arch
             return info
         seen: dict[str, str] = {}
         dir_keys: set[str] = set()
+        explicit_dirs: dict[str, str] = {}
         total = 0
         files: list[zipfile.ZipInfo] = []
         for zi in entries:
@@ -615,9 +618,22 @@ def inspect_archive(path: Path, policy: Policy, luac: str | None = None) -> Arch
                              "UTF-8 (general purpose flag 11) without a 0x7075 extra field")
                 continue
             if zi.is_dir():
+                # Directory entries get the game installer's rules too: the raw name (with its
+                # trailing "/") within 256 bytes, no case-insensitive duplicate, no file of
+                # the same name.
                 reason = _path_ok(name.rstrip("/"))
+                if not reason and len(name.encode()) > 256:
+                    reason = "empty or longer than 256 bytes"
                 if reason:
                     p.error(loc, f"bad directory name: {reason}")
+                    continue
+                key = unicodedata.normalize("NFC", name.rstrip("/")).casefold()
+                if key in explicit_dirs:
+                    p.error(loc, f"collides with {explicit_dirs[key]!r} on case-insensitive file systems")
+                elif key in seen:
+                    p.error(loc, "a file and a directory have the same name")
+                else:
+                    explicit_dirs[key] = name
                 continue
             reason = _path_ok(name)
             if reason:
@@ -628,7 +644,7 @@ def inspect_archive(path: Path, policy: Policy, luac: str | None = None) -> Arch
                 p.error(loc, f"collides with {seen[key]!r} on case-insensitive file systems")
                 continue
             parents = ["/".join(key.split("/")[:i]) for i in range(1, key.count("/") + 1)]
-            if key in dir_keys or any(par in seen for par in parents):
+            if key in dir_keys or key in explicit_dirs or any(par in seen for par in parents):
                 p.error(loc, "a file and a directory have the same name")
                 continue
             seen[key] = name

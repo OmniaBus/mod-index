@@ -215,14 +215,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check out the game's format schemas
+      - name: Check out the game's format schemas and installer
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: OmniaBus/omniabus
           ref: ${{ env.GAME_REF }}
           path: game
           persist-credentials: false
-          sparse-checkout: docs/formats/mod-index-v0
+          sparse-checkout: |
+            docs/formats/mod-index-v0
+            tools
           lfs: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -232,5 +234,6 @@ jobs:
       - name: Unit tests (none may be skipped here)
         env:
           OMNIA_SCHEMAS: ${{ github.workspace }}/game/docs/formats/mod-index-v0
+          OMNIA_GAME_TOOLS: ${{ github.workspace }}/game/tools
           OMNIA_REQUIRE_ALL_TESTS: "1"
         run: python3 -m unittest discover -s tools -p 'test_*.py'
