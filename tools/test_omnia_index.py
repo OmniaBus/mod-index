@@ -94,10 +94,10 @@ def withdraw(root: Path, pid: str, version: str, reason: str = "takedown") -> Pa
     return f
 
 
-def with_assets(releases: list) -> list:
+def with_assets(releases: list, pid: str = "omniabus.bus-linz-ag") -> list:
     """GitHub release objects as the poll sees them once the archive is attached."""
     for rel in releases:
-        rel.setdefault("assets", [{"name": f"omniabus.pkg-{rel['tag_name'][1:]}.zip", "state": "uploaded"}])
+        rel.setdefault("assets", [{"name": f"{pid}-{rel['tag_name'].lstrip('v')}.zip", "state": "uploaded"}])
     return releases
 
 
@@ -1097,10 +1097,18 @@ class WorkflowHelperTest(TempDir):
                    {"tag_name": "v1.6.0", "published_at": new,
                     "assets": [{"name": "omniabus.bus-linz-ag-1.6.0.zip", "state": "open"}]},
                    {"tag_name": "v1.7.0", "published_at": new,
-                    "assets": [{"name": "omniabus.bus-linz-ag-1.7.0.zip", "state": "uploaded"}]}]
+                    "assets": [{"name": "omniabus.bus-linz-ag-1.7.0.zip", "state": "uploaded"}]},
+                   # Tags need not be v<version>; the asset of a listed id is what counts.
+                   {"tag_name": "release-1.8.0", "published_at": new,
+                    "assets": [{"name": "omniabus.bus-linz-ag-1.8.0.zip", "state": "uploaded"}]},
+                   {"tag_name": "1.9.0", "published_at": new,
+                    "assets": [{"name": "omniabus.bus-linz-ag-1.9.0.zip"}]},
+                   # Another package's archive is not this repository's listed package.
+                   {"tag_name": "v2.1.0", "published_at": new,
+                    "assets": [{"name": "someone.other-2.1.0.zip", "state": "uploaded"}]}]
         with unittest.mock.patch.object(oi, "_api_json", lambda url, token: pending):
-            found = oi.poll(self.root, None, set(), 10, now=now)
-        self.assertEqual(found, [{"repository": REPO, "tag": "v1.7.0"}])
+            found = oi.poll(self.root, None, set(), 10, now=now, per_repo=10)
+        self.assertEqual(sorted(f["tag"] for f in found), ["1.9.0", "release-1.8.0", "v1.7.0"])
 
         def failing(url, token):
             raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
@@ -1114,10 +1122,12 @@ class WorkflowHelperTest(TempDir):
                    for i, r in enumerate(repos)}
 
         def api(url, token):
+            pid = next(k[0] for k, e in entries.items() if url.startswith(
+                e["source"]["repository"].replace("https://github.com/", "https://api.github.com/repos/") + "/"))
             if "zgood" in url:
-                return with_assets([{"tag_name": "v2.0.0", "published_at": "2026-12-03T11:00:00Z"}])
+                return with_assets([{"tag_name": "v2.0.0", "published_at": "2026-12-03T11:00:00Z"}], pid)
             return with_assets([{"tag_name": f"v1.{k}.0", "published_at": "2026-12-01T00:00:00Z"}
-                                for k in range(1, 4)])
+                                for k in range(1, 4)], pid)
         now = dt.datetime(2026, 12, 3, 12, tzinfo=dt.timezone.utc)
         with unittest.mock.patch.object(oi, "load_entries", lambda root: entries), \
                 unittest.mock.patch.object(oi, "_api_json", api):

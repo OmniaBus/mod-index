@@ -1549,12 +1549,14 @@ def unpack(archive: Path, dest: Path, policy: Policy) -> Problems:
     return info.problems
 
 
-def _has_release_archive(rel: dict, tag: str) -> bool:
-    version = tag[1:] if tag.startswith("v") else tag
+def _has_release_archive(rel: dict, ids: set[str]) -> bool:
+    """A fully uploaded <id>-<version>.zip of a package already listed from this repository
+    (any tag naming scheme; the index helper checks the exact name and version)."""
     assets = rel.get("assets")
     return isinstance(assets, list) and any(
-        isinstance(a, dict) and isinstance(a.get("name"), str)
-        and a["name"].endswith(f"-{version}.zip") and a.get("state", "uploaded") == "uploaded"
+        isinstance(a, dict) and isinstance(a.get("name"), str) and a["name"].endswith(".zip")
+        and any(a["name"].startswith(f"{pid}-") for pid in ids)
+        and a.get("state", "uploaded") == "uploaded"
         for a in assets)
 
 
@@ -1571,8 +1573,10 @@ def poll(root: Path, token: str | None, skip_branches: set[str], limit: int,
     A repository that fails (deleted, 404, rate limit) is skipped with a warning."""
     now = now or _dt.datetime.now(_dt.timezone.utc)
     known: dict[str, set[str]] = {}
-    for e in load_entries(root).values():
+    ids: dict[str, set[str]] = {}
+    for (pid, _ver), e in load_entries(root).items():
         known.setdefault(e["source"]["repository"], set()).add(e["source"]["tag"])
+        ids.setdefault(e["source"]["repository"], set()).add(pid)
     # Start at a different repository every hour: if the API rate limit runs out part-way,
     # a different tail is skipped each time instead of always the same one.
     repos = sorted(known.items())
@@ -1602,7 +1606,7 @@ def poll(root: Path, token: str | None, skip_branches: set[str], limit: int,
             # The release workflow attaches the archive after "release: published": until a
             # fully uploaded <id>-<version>.zip is there, wait for the next poll instead of
             # trying now (a failed try files listing-failed, which is never retried).
-            if not _has_release_archive(rel, tag):
+            if not _has_release_archive(rel, ids[repo]):
                 continue
             candidates.append((published, repo, tag))
             taken += 1
