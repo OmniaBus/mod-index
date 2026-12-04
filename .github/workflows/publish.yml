@@ -1,0 +1,188 @@
+# Publishing (ADR 0015): after a merge to main, copy every listed archive to the CDN by its
+# sha256, delete withdrawn ones and rebuild the compact index. Phase 1 is unsigned: integrity
+# comes from the sha256 of every archive in the index and HTTPS from cdn-mods.omniabus.org
+# (signing is phase 2, ADR 0015 section 6.1). Also runs weekly to retry archives that could
+# not be fetched before.
+#
+# Security: runs only on main (push/schedule/dispatch), in the `publish` environment
+# (deployment branch policy: main; secrets: the CDN credentials — whoever holds them can
+# change the index, so they get the care a signing key would).
+# It parses no package content: it reads the reviewed entry files, downloads archives as
+# opaque bytes and accepts them only if size and sha256 equal the entry. It restores no
+# caches and downloads no artifacts of other workflows (no cache/artifact poisoning).
+#
+# Without CDN configuration (none of the variables and secrets below; a partial configuration
+# fails the run) and in dry-run mode (manual run with `dry-run`), nothing is uploaded or deleted: the job still
+# checks the entries, downloads and verifies every archive and builds the index, then
+# attaches it as the artifact `index-dry-run` (index.json + the list of CDN changes it would
+# make). Setup: README.md, "Maintainer setup".
+name: publish
+
+on:
+  push:
+    branches: [main]
+    paths: ["packages/**", "withdrawals/**", "namespaces/**", "policy/**"]
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: "Build the index as an artifact only; upload and delete nothing"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: publish
+    env:
+      # rclone remote "cdn" from environment variables: Cloudflare R2 (ADR 0016) — bucket
+      # omniabus-mods (vars.CDN_BUCKET), served as https://cdn-mods.omniabus.org/. The world
+      # bucket (omniabus-cdn, cdn.omniabus.org) is separate; this job has no access to it.
+      RCLONE_CONFIG_CDN_TYPE: s3
+      RCLONE_CONFIG_CDN_PROVIDER: ${{ vars.CDN_PROVIDER }}
+      RCLONE_CONFIG_CDN_ENDPOINT: ${{ vars.CDN_ENDPOINT }}
+      RCLONE_CONFIG_CDN_ACCESS_KEY_ID: ${{ secrets.CDN_ACCESS_KEY_ID }}
+      RCLONE_CONFIG_CDN_SECRET_ACCESS_KEY: ${{ secrets.CDN_SECRET_ACCESS_KEY }}
+      CDN_PREFIX: cdn:${{ vars.CDN_BUCKET }}/v0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      # Only names are printed, never values.
+      - name: CDN configuration
+        id: cdn
+        env:
+          DRY_RUN: ${{ inputs.dry-run }}
+          HAS_PROVIDER: ${{ vars.CDN_PROVIDER != '' }}
+          HAS_ENDPOINT: ${{ vars.CDN_ENDPOINT != '' }}
+          HAS_BUCKET: ${{ vars.CDN_BUCKET != '' }}
+          HAS_KEY_ID: ${{ secrets.CDN_ACCESS_KEY_ID != '' }}
+          HAS_SECRET: ${{ secrets.CDN_SECRET_ACCESS_KEY != '' }}
+        run: |
+          missing=()
+          [ "$HAS_PROVIDER" = true ] || missing+=("variable CDN_PROVIDER")
+          [ "$HAS_ENDPOINT" = true ] || missing+=("variable CDN_ENDPOINT")
+          [ "$HAS_BUCKET" = true ] || missing+=("variable CDN_BUCKET")
+          [ "$HAS_KEY_ID" = true ] || missing+=("secret CDN_ACCESS_KEY_ID")
+          [ "$HAS_SECRET" = true ] || missing+=("secret CDN_SECRET_ACCESS_KEY")
+          if [ "$DRY_RUN" = true ]; then
+            echo "::notice title=Dry run::Requested dry run: nothing is uploaded or deleted; the index is attached as the artifact index-dry-run."
+            echo "live=false" >> "$GITHUB_OUTPUT"
+          elif [ "${#missing[@]}" -eq 5 ]; then
+            echo "::notice title=CDN not configured, dry run::Environment 'publish' has none of the CDN variables and secrets. Nothing is uploaded or deleted; the index is attached as the artifact index-dry-run. Setup: README.md, Maintainer setup."
+            echo "live=false" >> "$GITHUB_OUTPUT"
+          elif [ "${#missing[@]}" -gt 0 ]; then
+            # Half a configuration is a mistake, not "not set up yet": fail loudly, or
+            # withdrawals (takedowns) would silently never reach the CDN.
+            printf -v list '%s, ' "${missing[@]}"
+            echo "::error title=CDN partly configured::Environment 'publish' lacks ${list%, }. Set all five or none (README.md, Maintainer setup)."
+            exit 1
+          else
+            echo "live=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install rclone
+        if: steps.cdn.outputs.live == 'true'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends rclone
+
+      - name: Check all entries
+        run: python3 tools/omnia_index.py check-entries --root .
+
+      # The CDN is the source of truth for published archives: only new ones are fetched
+      # from the package repositories. One that cannot be fetched (repository deleted, asset
+      # replaced, outage) is left out of this index with a warning instead of blocking
+      # publishing — and withdrawals — for everybody. A dry run fetches every archive.
+      - name: Download and verify new archives (size + sha256 of the entry)
+        env:
+          LIVE: ${{ steps.cdn.outputs.live }}
+        run: |
+          : > "$RUNNER_TEMP/have.txt"
+          if [ "$LIVE" = true ]; then
+            # Exit code 3 = directory not found (first run); any other failure must stop here,
+            # or every archive would be fetched again and those of deleted repositories dropped.
+            rc=0
+            rclone lsf "$CDN_PREFIX/packages" > "$RUNNER_TEMP/have.txt" || rc=$?
+            if [ "$rc" -eq 3 ]; then : > "$RUNNER_TEMP/have.txt"; elif [ "$rc" -ne 0 ]; then exit "$rc"; fi
+          fi
+          python3 tools/omnia_index.py mirror --root . --out-dir "$RUNNER_TEMP/cdn/packages" \
+            --have "$RUNNER_TEMP/have.txt" --failed "$RUNNER_TEMP/failed.txt"
+
+      - name: Upload archives (content-addressed, existing objects are never modified)
+        if: steps.cdn.outputs.live == 'true'
+        run: rclone copy --immutable --checksum "$RUNNER_TEMP/cdn/packages" "$CDN_PREFIX/packages"
+
+      - name: Delete withdrawn archives
+        if: steps.cdn.outputs.live == 'true'
+        run: |
+          # Already gone (exit code 4: file not found) is fine; any other failure (credentials,
+          # outage) must fail the run — this is the takedown path for malware.
+          python3 tools/omnia_index.py list-withdrawn --root . > "$RUNNER_TEMP/withdrawn.txt"
+          while read -r digest; do
+            rc=0
+            rclone deletefile "$CDN_PREFIX/packages/${digest}.zip" || rc=$?
+            if [ "$rc" -eq 0 ]; then
+              echo "- deleted withdrawn archive \`${digest}\`" >> "$GITHUB_STEP_SUMMARY"
+            elif [ "$rc" -ne 4 ]; then
+              exit "$rc"
+            fi
+          done < "$RUNNER_TEMP/withdrawn.txt"
+
+      - name: Build the index
+        run: |
+          mkdir -p "$RUNNER_TEMP/index"
+          python3 tools/omnia_index.py build-index --root . \
+            --skip-digests "$RUNNER_TEMP/failed.txt" --out "$RUNNER_TEMP/index/index.json"
+
+      # One object, replaced atomically. Short cache lifetime so merges and withdrawals reach
+      # players within minutes. (Phase 2 adds v0/index.json.sig next to it.)
+      - name: Upload the index
+        if: steps.cdn.outputs.live == 'true'
+        run: |
+          rclone copyto --header-upload "Cache-Control: public, max-age=300" \
+            --header-upload "Content-Type: application/json" \
+            "$RUNNER_TEMP/index/index.json" "$CDN_PREFIX/index.json"
+
+      - name: Dry run report
+        if: steps.cdn.outputs.live != 'true'
+        run: |
+          d="$RUNNER_TEMP/index"
+          {
+            echo "# Would upload (bucket prefix v0/; a dry run does not read the CDN, so this lists every archive)"
+            (cd "$RUNNER_TEMP/cdn" && find packages -type f -name '*.zip' -printf '%p %s bytes\n' | sort)
+            echo "index.json $(stat -c %s "$d/index.json") bytes"
+            echo "# Would delete (withdrawn)"
+            python3 tools/omnia_index.py list-withdrawn --root . | sed 's|^\(.*\)$|packages/\1.zip|'
+            echo "# Left out (could not be fetched)"
+            cat "$RUNNER_TEMP/failed.txt" 2>/dev/null || true
+          } > "$d/cdn-changes.txt"
+          {
+            echo "### Dry run: nothing was published"
+            echo
+            echo "Download the \`index-dry-run\` artifact for \`index.json\` and \`cdn-changes.txt\`."
+            echo
+            echo '```'
+            cat "$d/cdn-changes.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.cdn.outputs.live != 'true'
+        with:
+          name: index-dry-run
+          path: ${{ runner.temp }}/index/
+          retention-days: 30
