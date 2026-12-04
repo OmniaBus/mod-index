@@ -94,6 +94,13 @@ def withdraw(root: Path, pid: str, version: str, reason: str = "takedown") -> Pa
     return f
 
 
+def with_assets(releases: list) -> list:
+    """GitHub release objects as the poll sees them once the archive is attached."""
+    for rel in releases:
+        rel.setdefault("assets", [{"name": f"omniabus.pkg-{rel['tag_name'][1:]}.zip", "state": "uploaded"}])
+    return releases
+
+
 def write_zip(path: Path, files: dict, infos: list | None = None) -> Path:
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
         for name, data in files.items():
@@ -294,7 +301,8 @@ class ArchiveTest(TempDir):
         ok = self.inspect(package_files(LICENSE=None) | {"LICENSES/MIT.txt": "MIT"})
         self.assertEqual(ok.problems.errors, [])
         for name in ("LICENSE-MIT.txt", "COPYING.txt", "licence.md", "LICENSE-MIT", "COPYING-LESSER",
-                     "LICENSE-CC-BY-SA-4.0", "LICENSES/CC0-1.0.txt"):
+                     "LICENSE-CC-BY-SA-4.0", "LICENSES/CC0-1.0.txt", "LICENSE-GPL-3.0-or-later",
+                     "LICENSE-LGPL-2.1-only"):
             ok = self.inspect(package_files(LICENSE=None) | {name: "MIT"})
             self.assertEqual(ok.problems.errors, [], name)
         # Names the game's installer refuses (case-sensitive, no bare SPDX ids) are refused here too.
@@ -325,6 +333,13 @@ class ArchiveTest(TempDir):
                      "LICENSE-GPL-3.0-or-later", "LICENSE-LGPL-2.1-only"):
             ok = self.inspect(package_files(LICENSE=None) | {"LICENSE.txt": "MIT", name: "x"})
             self.assertEqual(ok.problems.errors, [], name)
+
+    def test_urls_without_invisible_characters(self):
+        m = tomllib.loads(MANIFEST)
+        self.assertEqual(oi.check_manifest(m, POLICY, True).errors, [])
+        for key in ("homepage", "repository"):
+            bad = dict(m, **{key: "https://github.com/OmniaBus/\u202egnp.exe"})
+            self.assertTrue(oi.check_manifest(bad, POLICY, True).errors, key)
 
     def test_manifest_errors(self):
         bad = MANIFEST.replace('license = "MIT AND CC-BY-SA-4.0"', 'license = "CC-BY-NC-4.0"')
@@ -1066,6 +1081,7 @@ class WorkflowHelperTest(TempDir):
                     {"tag_name": "v1.2.0", "published_at": new},
                     {"tag_name": "v0.9.0", "published_at": "2026-10-01T00:00:00Z"},
                     {"tag_name": "v1.3.0", "published_at": new}, {"tag_name": "v1.4.0", "published_at": new}]
+        with_assets(releases)
         now = dt.datetime(2026, 12, 3, 12, tzinfo=dt.timezone.utc)
         with unittest.mock.patch.object(oi, "_api_json", lambda url, token: releases):
             found = oi.poll(self.root, None, {"index/omniabus/bus-linz-ag/v1.2.0"}, 10, now=now)
@@ -1075,6 +1091,16 @@ class WorkflowHelperTest(TempDir):
         with unittest.mock.patch.object(oi, "_api_json", lambda url, token: releases):
             found = oi.poll(self.root, None, set(), 10, now=now, skip_failed={f"{REPO} v1.1.0"})
         self.assertEqual(found[0], {"repository": REPO, "tag": "v1.2.0"})
+
+        # A release whose archive is not (fully) attached yet is left for the next poll.
+        pending = [{"tag_name": "v1.5.0", "published_at": new, "assets": []},
+                   {"tag_name": "v1.6.0", "published_at": new,
+                    "assets": [{"name": "omniabus.bus-linz-ag-1.6.0.zip", "state": "starter"}]},
+                   {"tag_name": "v1.7.0", "published_at": new,
+                    "assets": [{"name": "omniabus.bus-linz-ag-1.7.0.zip", "state": "uploaded"}]}]
+        with unittest.mock.patch.object(oi, "_api_json", lambda url, token: pending):
+            found = oi.poll(self.root, None, set(), 10, now=now)
+        self.assertEqual(found, [{"repository": REPO, "tag": "v1.7.0"}])
 
         def failing(url, token):
             raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
@@ -1089,8 +1115,9 @@ class WorkflowHelperTest(TempDir):
 
         def api(url, token):
             if "zgood" in url:
-                return [{"tag_name": "v2.0.0", "published_at": "2026-12-03T11:00:00Z"}]
-            return [{"tag_name": f"v1.{k}.0", "published_at": "2026-12-01T00:00:00Z"} for k in range(1, 4)]
+                return with_assets([{"tag_name": "v2.0.0", "published_at": "2026-12-03T11:00:00Z"}])
+            return with_assets([{"tag_name": f"v1.{k}.0", "published_at": "2026-12-01T00:00:00Z"}
+                                for k in range(1, 4)])
         now = dt.datetime(2026, 12, 3, 12, tzinfo=dt.timezone.utc)
         with unittest.mock.patch.object(oi, "load_entries", lambda root: entries), \
                 unittest.mock.patch.object(oi, "_api_json", api):

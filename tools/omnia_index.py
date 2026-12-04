@@ -484,7 +484,8 @@ def check_manifest(m: dict, policy: Policy, has_scripts: bool, where: str = "pac
         p.error(where, "description must be a string of at most 4096 bytes")
     for key in ("homepage", "repository"):
         url = m.get(key)
-        if url is not None and (not isinstance(url, str) or not HTTPS_URL_RE.fullmatch(url)):
+        if url is not None and (not isinstance(url, str) or not HTTPS_URL_RE.fullmatch(url)
+                                or _has_control(url)):
             p.error(where, f"{key} must be an https:// URL")
     gv = m.get("game_version")
     if gv is not None:
@@ -1548,6 +1549,15 @@ def unpack(archive: Path, dest: Path, policy: Policy) -> Problems:
     return info.problems
 
 
+def _has_release_archive(rel: dict, tag: str) -> bool:
+    version = tag[1:] if tag.startswith("v") else tag
+    assets = rel.get("assets")
+    return isinstance(assets, list) and any(
+        isinstance(a, dict) and isinstance(a.get("name"), str)
+        and a["name"].endswith(f"-{version}.zip") and a.get("state", "uploaded") == "uploaded"
+        for a in assets)
+
+
 def poll(root: Path, token: str | None, skip_branches: set[str], limit: int,
          per_repo: int = 2, max_age_days: int = 14, now: _dt.datetime | None = None,
          skip_failed: set[str] = frozenset()) -> list[dict]:
@@ -1588,6 +1598,11 @@ def poll(root: Path, token: str | None, skip_branches: set[str], limit: int,
                 continue
             if (age > _dt.timedelta(days=max_age_days) or branch_name(repo, tag) in skip_branches
                     or f"{repo} {tag}" in skip_failed):
+                continue
+            # The release workflow attaches the archive after "release: published": until a
+            # fully uploaded <id>-<version>.zip is there, wait for the next poll instead of
+            # trying now (a failed try files listing-failed, which is never retried).
+            if not _has_release_archive(rel, tag):
                 continue
             candidates.append((published, repo, tag))
             taken += 1

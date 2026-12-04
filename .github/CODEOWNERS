@@ -1,5 +1,6 @@
 # Mod index ownership (ADR 0015). Together with a ruleset on main ("require review from code
-# owners", "require status checks: validate / entries", no bypass for the index bot) this is
+# owners", required checks entries, tools and load test from validate — README.md,
+# "Maintainer setup"; no bypass for the index bot) this is
 # what protects the index: validate.yml runs the PR's own workflow file, so only reviewed
 # changes to tools, policy and workflows can make it pass.
 *                @OmniaBus/index-maintainers

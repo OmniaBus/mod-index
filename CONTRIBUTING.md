@@ -29,7 +29,9 @@ and the archive's sha256. After review, the archive is mirrored to
   assets; ODbL-1.0 for OpenStreetMap-derived data. **No NonCommercial (NC) or NoDerivatives
   (ND) licences.** Example: `license = "CC-BY-SA-4.0 AND MIT"`.
 - **Files:** only `.toml`, `.lua`, `.glb`, `.png`, `.jpg`/`.jpeg`, `.webp`, `.md`, `.txt` and
-  licence/readme files (`LICENSE`, `README`, `CREDITS`, `NOTICE`, `AUTHORS`, `COPYING`). No
+  licence/readme files (`LICENSE`, `README`, `CREDITS`, `NOTICE`, `AUTHORS`, `COPYING`; with
+  no suffix, `.txt`/`.md`, or an SPDX id tail like `LICENSE-GPL-3.0-or-later` — so name the
+  GNU `COPYING.LESSER` file `COPYING.LESSER.txt` or `COPYING-LESSER`). No
   Godot resources, no executables, no nested archives, no Lua bytecode, no symlinks. Images
   in the model: PNG, JPEG or WebP (no KTX2). Limits: 256 MiB per archive, 512 MiB unpacked,
   2000 files, 256 KiB per Lua script ([`policy/limits.toml`](policy/limits.toml)).
