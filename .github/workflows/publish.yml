@@ -53,6 +53,10 @@ jobs:
       RCLONE_CONFIG_CDN_ENDPOINT: ${{ vars.CDN_ENDPOINT }}
       RCLONE_CONFIG_CDN_ACCESS_KEY_ID: ${{ secrets.CDN_ACCESS_KEY_ID }}
       RCLONE_CONFIG_CDN_SECRET_ACCESS_KEY: ${{ secrets.CDN_SECRET_ACCESS_KEY }}
+      # The bucket exists already. Without this, rclone sends CreateBucket before an upload
+      # into a bucket it has not listed in the same run (e.g. `copyto` of the index), and the
+      # bucket-scoped "Object Read & Write" token is denied that (403 AccessDenied).
+      RCLONE_CONFIG_CDN_NO_CHECK_BUCKET: "true"
       CDN_PREFIX: cdn:${{ vars.CDN_BUCKET }}/v0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
