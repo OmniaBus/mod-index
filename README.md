@@ -30,6 +30,8 @@ package. Listing rules: [POLICY.md](POLICY.md).
 | `policy/licenses.toml`, `policy/limits.toml` | Licence allow-list, size limits, file and package types |
 | `tools/omnia_index.py` | Pack, check, fetch, generate/verify entries, build the index, mirror (stdlib only) |
 | `tools/test_omnia_index.py` | Unit tests (`python3 -m unittest discover -s tools -p 'test_*.py'`) |
+| `tools/sync_vectors.py` | Sync/check the vendored archive vectors (`tests/fixtures/archives/`, a copy of the game's `vectors.json` pinned to an omniabus commit) |
+| `tools/test_vectors.py` | Runs every shared archive vector against the archive validator |
 | `.github/workflows/validate.yml` | Checks of every pull request (no secrets) |
 | `.github/workflows/publish.yml` | After merge: archives to the CDN by hash, then `v0/index.json` |
 | `.github/workflows/index-helper.yml` | Release → entry → pull request (dispatch, issue form, poll) |

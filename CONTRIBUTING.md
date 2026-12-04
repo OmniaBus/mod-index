@@ -95,11 +95,17 @@ refuse:
   that file data happens to contain them, change the file order or compression.
 - **Nothing between the central directory and the end record**, and every local header
   must match its central directory entry (name, compression method, sizes).
-- **Names in UTF-8** (general purpose flag 11 set for non-ASCII names), **precomposed (NFC)**:
-  no combining marks — macOS tools may store `ü` as `u` + U+0308.
-- **No Windows short-name aliases** (`~` followed by a digit, e.g. `DOORS~1.LUA`).
-- **No names that collide on case-insensitive file systems**, including `ß` vs `ss`
-  (`Straße.png` and `strasse.png`).
+- **Portable ASCII names**: every path segment matches `^[A-Za-z0-9._+-][A-Za-z0-9._+ -]*$`
+  (letters, digits, `.` `_` `+` `-`, and spaces inside a name; no segment starts with a space
+  or ends in a space or `.`). Non-ASCII names — `ü`, `ß`, `u` + a combining mark from macOS
+  tools — are refused rather than normalised, because Unicode case folding differs between
+  file systems.
+- **No Windows reserved names**: `CON`, `PRN`, `AUX`, `NUL`, `COM0`–`COM9`, `LPT0`–`LPT9`,
+  `CONIN$`, `CONOUT$` as the part before the first `.`, also with spaces before the extension
+  (`PRN .txt`).
+- **No names that collide on case-insensitive file systems** (`Door.png` and `door.png`).
+- **A plain end record**: disk numbers 0, the entry counts of the end record equal each other
+  and the entries of the central directory.
 - Only stored or deflated entries, regular files, no encryption.
 
 The safe way is the packer of this repository — it writes exactly such archives,
