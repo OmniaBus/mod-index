@@ -90,12 +90,15 @@ TEXT_NAME_RE = re.compile(r"(LICENSE|LICENCE|COPYING|CREDITS|README|NOTICE|AUTHO
 # LICENSE, LICENSE.md, LICENSE-MIT.txt, COPYING, … (text only; not e.g. license_plate.png).
 LICENSE_FILE_RE = re.compile(r"(?i)(?:license|licence|copying)(?:[-.][a-z0-9.-]*)?")
 LICENSE_TEXT_SUFFIXES = ("", ".txt", ".md")
+# The "suffix" of an SPDX id with a version: "-4.0" -> ".0", "-3.0-or-later" -> ".0-or-later".
+SPDX_VERSION_TAIL_RE = re.compile(r"\.[0-9]+(?:-only|-or-later)?")
 
 
 def _licence_text_name(name: str) -> bool:
     """A licence text file: LICENSE*/LICENCE*/COPYING* at the root or any file in LICENSES/,
     without extension, as .txt/.md, or ending in an SPDX version (LICENSE-CC-BY-SA-4.0,
-    LICENSES/Apache-2.0)."""
+    LICENSE-GPL-3.0-or-later). Whether the name may ship at all is _ext_allowed's job (the
+    game refuses e.g. LICENSES/Apache-2.0; use LICENSES/Apache-2.0.txt)."""
     base = PurePosixPath(name).name
     if "/" not in name:
         if not LICENSE_FILE_RE.fullmatch(base):
@@ -103,7 +106,7 @@ def _licence_text_name(name: str) -> bool:
     elif not (name.startswith("LICENSES/") and name.count("/") == 1):
         return False
     suffix = PurePosixPath(base).suffix.lower()
-    return suffix in LICENSE_TEXT_SUFFIXES or bool(re.fullmatch(r"\.[0-9]+", suffix))
+    return suffix in LICENSE_TEXT_SUFFIXES or bool(SPDX_VERSION_TAIL_RE.fullmatch(suffix))
 # Magic numbers of executables, nested archives and Lua bytecode.
 FORBIDDEN_MAGIC = {
     b"\x7fELF": "ELF executable",
@@ -578,11 +581,12 @@ def _unicode_path_extra(extra: bytes) -> bool:
 def _ext_allowed(name: str, policy: Policy) -> bool:
     base = PurePosixPath(name).name
     suffix = PurePosixPath(base).suffix.lower()
-    # Text files by name: no suffix, .txt/.md, or an SPDX version tail (LICENSE-CC-BY-SA-4.0).
+    # Text files by name: no suffix, .txt/.md, or an SPDX version tail (LICENSE-CC-BY-SA-4.0,
+    # LICENSE-GPL-3.0-or-later).
     # Stricter than the game (which accepts any tail), so README.bat or NOTICE.html stay out.
     return suffix in policy.extensions or (
         bool(TEXT_NAME_RE.fullmatch(base))
-        and (suffix in LICENSE_TEXT_SUFFIXES or bool(re.fullmatch(r"\.[0-9]+", suffix))))
+        and (suffix in LICENSE_TEXT_SUFFIXES or bool(SPDX_VERSION_TAIL_RE.fullmatch(suffix))))
 
 
 def inspect_archive(path: Path, policy: Policy, luac: str | None = None) -> ArchiveInfo:

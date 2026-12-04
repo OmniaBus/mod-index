@@ -321,7 +321,8 @@ class ArchiveTest(TempDir):
         for name in ("README.bat", "NOTICE.html", "CREDITS.gd", "LICENSE.exe"):
             bad = self.inspect(package_files() | {name: "x"})
             self.assertErrorContains(bad.problems, "file type not allowed")
-        for name in ("CREDITS", "NOTICE.txt", "AUTHORS.md", "LICENSE-CC-BY-SA-4.0", "LICENSE-MIT"):
+        for name in ("CREDITS", "NOTICE.txt", "AUTHORS.md", "LICENSE-CC-BY-SA-4.0", "LICENSE-MIT",
+                     "LICENSE-GPL-3.0-or-later", "LICENSE-LGPL-2.1-only"):
             ok = self.inspect(package_files(LICENSE=None) | {"LICENSE.txt": "MIT", name: "x"})
             self.assertEqual(ok.problems.errors, [], name)
 
@@ -1239,9 +1240,12 @@ class RepositoryTest(unittest.TestCase):
         # Everything the index accepts by name, the game accepts too.
         for name in ("LICENSE", "LICENSE.txt", "LICENSE-MIT", "LICENSE-CC-BY-SA-4.0", "COPYING",
                      "CREDITS.md", "README", "NOTICE.txt", "AUTHORS", "LICENCE.md",
-                     "LICENSES/MIT.txt", "README.bat", "license", "Readme"):
+                     "LICENSES/MIT.txt", "README.bat", "license", "Readme", "CREDITS", "NOTICE",
+                     "LICENCE", "LICENSE-GPL-3.0-or-later", "LICENSE-LGPL-2.1-only"):
             if oi._ext_allowed(name, REPO_POLICY):
                 self.assertTrue(game.allowed_file(name), name)
+        for name in ("CREDITS", "NOTICE", "LICENCE", "LICENSE-GPL-3.0-or-later"):
+            self.assertTrue(oi._ext_allowed(name, REPO_POLICY), name)
 
     def test_types_and_kinds(self):
         self.assertEqual(REPO_POLICY.types, {"vehicle"})
