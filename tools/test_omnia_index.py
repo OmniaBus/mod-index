@@ -1375,6 +1375,8 @@ class InstallerStructureTest(TempDir):
         self.check(path.read_bytes(), "not a directory")
         ok = self.archive(package_files() | {"scripts/": b""})
         self.check(ok, None)
+        # Only one trailing "/" marks a directory; "scripts//" has an empty segment.
+        self.check(self.archive(package_files() | {"scripts//": b""}), "bad directory name")
 
     def eocd(self, **fields) -> bytes:
         data = bytearray(self.archive())

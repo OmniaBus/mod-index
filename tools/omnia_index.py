@@ -741,13 +741,13 @@ def inspect_archive(path: Path, policy: Policy, luac: str | None = None) -> Arch
                 if stat.S_IFMT(dir_mode) not in (0, stat.S_IFDIR):
                     p.error(loc, "not a directory (only real directory entries are allowed)")
                     continue
-                reason = _path_ok(name.rstrip("/"))
+                reason = _path_ok(name[:-1])
                 if not reason and len(name.encode()) > 256:
                     reason = "empty or longer than 256 bytes"
                 if reason:
                     p.error(loc, f"bad directory name: {reason}")
                     continue
-                key = _fold_key(name.rstrip("/"))
+                key = _fold_key(name[:-1])
                 if key in explicit_dirs:
                     p.error(loc, f"collides with {explicit_dirs[key]!r} on case-insensitive file systems")
                 elif key in seen:
