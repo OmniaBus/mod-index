@@ -1,0 +1,221 @@
+# Validation of index pull requests (ADR 0015). Runs on `pull_request` — never on
+# `pull_request_target` — so it gets a read-only token and no environment secrets, also for
+# PRs opened by the index bot from a branch of this repository. (Same-repository PRs could
+# read *repository* secrets: this repository keeps every secret in an environment.) It downloads and checks untrusted package
+# content; the optional game load test runs package Lua inside the game's sandbox (ADR 0003).
+#
+# What a PR can and cannot do: it can change this workflow and the tools it runs, so the result
+# of this check alone proves nothing about PRs that touch anything outside packages/ and
+# namespaces/. Those paths are owned by the maintainers (CODEOWNERS + ruleset: code-owner
+# review required). Entry PRs are checked with the tools and policy of the base commit.
+# Nothing here writes caches or artifacts that a privileged workflow would read.
+name: validate
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  # Game commit whose package validators and headless build are used (bump deliberately).
+  GAME_REF: ${{ vars.GAME_REF || 'main' }}
+
+jobs:
+  entries:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out the base (trusted tools and policy)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+      - name: Check out the pull request (data only)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: pr
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Install the Lua compiler (parse-only script check)
+        run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends lua5.4
+
+      - name: Entries, immutability, namespaces, releases, archives, licences, scripts
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/review"
+          python3 base/tools/omnia_index.py --policy base/policy verify-changed \
+            --root pr --base base --download "$RUNNER_TEMP/dl" --luac luac5.4 \
+            --unpack "$RUNNER_TEMP/packages" --summary "$RUNNER_TEMP/review/review.md"
+
+      # Files and full Lua sources of what ships, for the reviewer. GitHub drops step
+      # summaries above 1 MiB, so large ones are only linked; the artifact always has it.
+      - name: Review summary
+        if: always()
+        run: |
+          f="$RUNNER_TEMP/review/review.md"
+          [ -f "$f" ] || exit 0
+          if [ "$(stat -c %s "$f")" -le 900000 ]; then
+            cat "$f" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Review summary too large for this page: download the \`review-summary\` artifact." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: review-summary
+          path: ${{ runner.temp }}/review/
+          retention-days: 30
+          if-no-files-found: ignore
+
+      - name: Check out the game's package validators
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: OmniaBus/omniabus
+          ref: ${{ env.GAME_REF }}
+          path: game
+          persist-credentials: false
+          sparse-checkout: |
+            tools
+            docs/formats
+          lfs: false
+
+      - name: Type-specific validation (vehicle/bus -> validate_bus_package.py, ADR 0013)
+        run: |
+          pip install -q "jsonschema==4.26.0"
+          shopt -s nullglob
+          for dir in "$RUNNER_TEMP"/packages/*/; do
+            kind=$(python3 -c 'import sys, tomllib; m = tomllib.load(open(sys.argv[1], "rb")); print(m["type"] + "/" + m.get("kind", ""))' "$dir/package.toml")
+            case "$kind" in
+              vehicle/bus) python3 game/tools/validate_bus_package.py "$dir" ;;
+              *) echo "::error::no validator for package type $kind"; exit 1 ;;
+            esac
+          done
+
+      # Every new archive (already verified against its entry: size + sha256) goes to the
+      # game's load test below. Yank-only edits download nothing and are not load-tested
+      # (a broken release must stay yankable).
+      - name: Collect the verified archives for the load test
+        id: archives
+        run: |
+          shopt -s nullglob
+          mkdir -p "$RUNNER_TEMP/load-test"
+          names=()
+          for zip in "$RUNNER_TEMP"/dl/*/*.zip; do
+            n=$(basename "$(dirname "$zip")")
+            mkdir -p "$RUNNER_TEMP/load-test/$n"
+            cp "$zip" "$RUNNER_TEMP/load-test/$n/"
+            names+=("$n")
+          done
+          echo "packages=$(python3 -c 'import json, sys; print(json.dumps(sys.argv[1:]))' "${names[@]}")" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.archives.outputs.packages != '[]'
+        with:
+          name: load-test-archives
+          path: ${{ runner.temp }}/load-test/
+          retention-days: 7
+
+      # What index.json would look like with this pull request merged (for reviewers and the
+      # game's mod browser; built with the base commit's tools).
+      - name: Index preview
+        run: |
+          mkdir -p "$RUNNER_TEMP/index-preview"
+          python3 base/tools/omnia_index.py --policy base/policy build-index --root pr \
+            --out "$RUNNER_TEMP/index-preview/index.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: index-preview
+          path: ${{ runner.temp }}/index-preview/
+          retention-days: 30
+    outputs:
+      packages: ${{ steps.archives.outputs.packages }}
+
+  # The reusable workflow takes an artifact with exactly one zip: split the archives.
+  stage:
+    needs: entries
+    if: needs.entries.outputs.packages != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      matrix:
+        n: ${{ fromJSON(needs.entries.outputs.packages) }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: load-test-archives
+          path: archives
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-${{ matrix.n }}
+          path: archives/${{ matrix.n }}/*.zip
+          retention-days: 7
+
+  # Loads every new package in the headless game built from source (omniabus reusable
+  # workflow, ADR 0015 decision 14): archive unpacked with the game installer's rules,
+  # JSON Schemas, glTF import, definition, Lua inside the sandbox with its CPU and memory
+  # limits. Runs with this workflow's read-only token and no secrets.
+  load-test:
+    needs: [entries, stage]
+    strategy:
+      fail-fast: false
+      matrix:
+        n: ${{ fromJSON(needs.entries.outputs.packages) }}
+    uses: OmniaBus/omniabus/.github/workflows/check-package.yml@main
+    with:
+      package-artifact: package-${{ matrix.n }}
+      game-ref: ${{ vars.GAME_REF || 'main' }}
+
+  # One stable check name for the ruleset (matrix job names change with the packages).
+  load-test-result:
+    name: load test
+    needs: [entries, load-test]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - env:
+          ENTRIES: ${{ needs.entries.result }}
+          LOAD: ${{ needs.load-test.result }}
+        run: |
+          echo "entries: $ENTRIES, load test: $LOAD"
+          [ "$ENTRIES" = success ] || exit 1
+          # skipped = no new package in this pull request
+          [ "$LOAD" = success ] || [ "$LOAD" = skipped ]
+
+  tools:
+    # Unit tests of the PR's own tools (meaningful for maintainer PRs that change them), plus
+    # the schema tests against the formats in the game repository.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out the game's format schemas
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: OmniaBus/omniabus
+          ref: ${{ env.GAME_REF }}
+          path: game
+          persist-credentials: false
+          sparse-checkout: docs/formats/mod-index-v0
+          lfs: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends lua5.4
+      - run: pip install "jsonschema==4.26.0"
+      - name: Unit tests (none may be skipped here)
+        env:
+          OMNIA_SCHEMAS: ${{ github.workspace }}/game/docs/formats/mod-index-v0
+          OMNIA_REQUIRE_ALL_TESTS: "1"
+        run: python3 -m unittest discover -s tools -p 'test_*.py'

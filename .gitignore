@@ -1,0 +1,3 @@
+__pycache__/
+# CI checks the game repository out here (tools job)
+/game/
