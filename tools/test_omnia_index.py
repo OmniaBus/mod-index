@@ -1103,6 +1103,10 @@ class WorkflowHelperTest(TempDir):
                     "assets": [{"name": "omniabus.bus-linz-ag-1.8.0.zip", "state": "uploaded"}]},
                    {"tag_name": "1.9.0", "published_at": new,
                     "assets": [{"name": "omniabus.bus-linz-ag-1.9.0.zip"}]},
+                   # Other zips of the release (docs, sources) are not the package archive.
+                   {"tag_name": "v2.2.0", "published_at": new,
+                    "assets": [{"name": "omniabus.bus-linz-ag-docs.zip", "state": "uploaded"},
+                               {"name": "omniabus.bus-linz-ag-2.2.0.zip", "state": "open"}]},
                    # Another package's archive is not this repository's listed package.
                    {"tag_name": "v2.1.0", "published_at": new,
                     "assets": [{"name": "someone.other-2.1.0.zip", "state": "uploaded"}]}]

@@ -1555,8 +1555,9 @@ def _has_release_archive(rel: dict, ids: set[str]) -> bool:
     assets = rel.get("assets")
     return isinstance(assets, list) and any(
         isinstance(a, dict) and isinstance(a.get("name"), str) and a["name"].endswith(".zip")
-        and any(a["name"].startswith(f"{pid}-") for pid in ids)
         and a.get("state", "uploaded") == "uploaded"
+        and any(a["name"].startswith(f"{pid}-")
+                and SEMVER_RE.fullmatch(a["name"][len(pid) + 1:-len(".zip")]) for pid in ids)
         for a in assets)
 
 
