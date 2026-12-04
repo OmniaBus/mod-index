@@ -84,6 +84,40 @@ python3 tools/omnia_index.py check-archive /tmp/out/<id>-1.0.0.zip --luac luac5.
 Do not replace or re-upload an asset after submitting: the index pins its sha256, and a
 changed asset fails verification.
 
+### A compliant archive
+
+The game's installer reads the archive strictly, and the index refuses everything it would
+refuse:
+
+- **No archive comment** — the end record must be the last 22 bytes of the file.
+- **No ZIP64** — no file of 4 GiB or more, at most 65535 entries (well above the limits).
+  The check scans the last 64 KiB for the ZIP64 signatures, like the game; in the rare case
+  that file data happens to contain them, change the file order or compression.
+- **Nothing between the central directory and the end record**, and every local header
+  must match its central directory entry (name, compression method, sizes).
+- **Names in UTF-8** (general purpose flag 11 set for non-ASCII names), **precomposed (NFC)**:
+  no combining marks — macOS tools may store `ü` as `u` + U+0308.
+- **No Windows short-name aliases** (`~` followed by a digit, e.g. `DOORS~1.LUA`).
+- **No names that collide on case-insensitive file systems**, including `ß` vs `ss`
+  (`Straße.png` and `strasse.png`).
+- Only stored or deflated entries, regular files, no encryption.
+
+The safe way is the packer of this repository — it writes exactly such archives,
+reproducibly (same input, same sha256), and checks them:
+
+```sh
+python3 tools/omnia_index.py pack path/to/package --out-dir /tmp/out --tag v1.0.0
+```
+
+Python's `zipfile` also produces compliant archives as long as you add no comment and the
+names are fine. Other archivers may add comments, Unicode-path extra fields or ZIP64
+records; avoid the macOS Finder's *Compress* (it adds `__MACOSX/` and `.DS_Store` entries
+and may store decomposed names). Whatever you use, run `check-archive` on the result:
+
+```sh
+python3 tools/omnia_index.py check-archive <id>-<version>.zip --luac luac5.4
+```
+
 ## 4. Submit it
 
 **By hand** (always works; today the way to go, while the index bot is not set up): generate
