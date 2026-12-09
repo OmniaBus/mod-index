@@ -1299,7 +1299,7 @@ class RepositoryTest(unittest.TestCase):
         # A moved or renamed installer is drift, never a skip.
         self.assertTrue(gd_path.is_file(), f"game installer not found: {gd_path}")
         consts = self._gd_constants(gd_path.read_text("utf-8"))
-        for name in ("MAX_ARCHIVE", "MAX_UNPACKED", "MAX_FILES", "MAX_RATIO"):
+        for name in ("MAX_ARCHIVE", "MAX_UNPACKED", "MAX_FILE", "MAX_FILES", "MAX_RATIO", "MAX_MANIFEST"):
             self.assertIsInstance(consts.get(name), int, f"{name} not parsed from {gd_path.name}")
         self.assertTrue(consts.get("ALLOWED_SUFFIXES"), "ALLOWED_SUFFIXES not parsed")
         self.assertEqual(REPO_POLICY.extensions, consts["ALLOWED_SUFFIXES"])
@@ -1309,6 +1309,8 @@ class RepositoryTest(unittest.TestCase):
         self.assertLessEqual(lim["max_unpacked_bytes"], consts["MAX_UNPACKED"])
         self.assertLessEqual(lim["max_files"], consts["MAX_FILES"])
         self.assertLessEqual(lim["max_ratio"], consts["MAX_RATIO"])
+        self.assertLessEqual(lim["max_file_bytes"], consts["MAX_FILE"])
+        self.assertLessEqual(lim["max_manifest_bytes"], consts["MAX_MANIFEST"])
         # The Python twin must agree with the GDScript, and accepts everything the index accepts.
         import importlib.util
         spec = importlib.util.spec_from_file_location("package_archive",
