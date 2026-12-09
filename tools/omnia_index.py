@@ -85,7 +85,8 @@ DEFAULT_LIMITS = {
 DEFAULT_EXTENSIONS = {".toml", ".lua", ".glb", ".png", ".jpg", ".jpeg", ".webp", ".md", ".txt"}
 # Licence, credit and readme texts with any (or no) suffix, at any level: exactly the game
 # installer's rule (omniabus game/mods/package_archive.gd, TEXT_NAME), so the index
-# never lists an archive the game refuses to unpack. Case-sensitive like the game.
+# never lists an archive the game refuses to unpack. Case-sensitive, i.e. stricter than the
+# game, whose TEXT_NAME is case-insensitive.
 TEXT_NAME_RE = re.compile(r"(LICENSE|LICENCE|COPYING|CREDITS|README|NOTICE|AUTHORS)([.-][A-Za-z0-9.-]+)?")
 # LICENSE, LICENSE.md, LICENSE-MIT.txt, COPYING, … (text only; not e.g. license_plate.png).
 LICENSE_FILE_RE = re.compile(r"(?i)(?:license|licence|copying)(?:[-.][a-z0-9.-]*)?")

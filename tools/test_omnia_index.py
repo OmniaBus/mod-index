@@ -1278,7 +1278,8 @@ class RepositoryTest(unittest.TestCase):
         out = {}
         for m in re.finditer(r"^const\s+(\w+)\s*(?::\s*[\w\[\]]+\s*)?:?=\s*(.*?)(?=^\S|\Z)",
                              source, re.MULTILINE | re.DOTALL):
-            body = re.sub(r"\s*#[^\n\"]*$", "", m.group(2), flags=re.MULTILINE).strip()
+            # Drop `# comments`, leaving "quoted" strings (which may contain a #) alone.
+            body = re.sub(r'("[^"\n]*")|#[^\n]*', lambda c: c.group(1) or "", m.group(2)).strip()
             if re.fullmatch(r"[\d\s*+()]+", body):
                 out[m.group(1)] = eval(body, {"__builtins__": {}})
             elif body.startswith("["):
