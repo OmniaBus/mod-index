@@ -5,7 +5,7 @@
 max_archive_bytes = 268435456    # 256 MiB, the zip as downloaded
 max_unpacked_bytes = 536870912   # 512 MiB, all files unpacked
 max_file_bytes = 268435456       # 256 MiB per file
-max_files = 2000                 # the game installer's MAX_FILES (fetch_official_packages.py)
+max_files = 2000                 # the game installer's MAX_FILES (game/mods/package_archive.gd)
 max_ratio = 200                  # uncompressed/compressed per file above 1 MiB (zip bombs)
 max_manifest_bytes = 65536       # package.toml
 max_script_bytes = 262144        # per .lua file (the game's limit, bus-package-v0)
@@ -14,7 +14,7 @@ max_gltf_json_bytes = 16777216   # JSON part of a .glb/.gltf
 [extensions]
 # Everything else is refused. Never add Godot resources (.tscn .tres .res .scn .gd .pck):
 # they can embed GDScript, so loading them would run untrusted code. No native libraries.
-# Keep in step with the game's installer (omniabus tools/fetch_official_packages.py,
+# Keep in step with the game's installer (omniabus game/mods/package_archive.gd,
 # ALLOWED_SUFFIXES): the index must not list archives the game refuses to unpack. KTX2,
 # separate glTF (.gltf/.bin) and sound files come back once the game loads them.
 allowed = [".toml", ".lua", ".glb", ".png", ".jpg", ".jpeg", ".webp", ".md", ".txt"]

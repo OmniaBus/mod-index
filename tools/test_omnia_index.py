@@ -7,6 +7,7 @@ Run: python3 -m unittest discover -s tools -p 'test_*.py'
 import datetime as dt
 import http.client
 import json
+import re
 import tomllib
 import shutil
 import stat
@@ -1251,7 +1252,7 @@ class WorkflowHelperTest(TempDir):
 class RepositoryTest(unittest.TestCase):
     """The content of this repository: policy, namespaces and the listed entries."""
 
-    # omniabus tools/fetch_official_packages.py ALLOWED_SUFFIXES: the game's installer refuses
+    # omniabus game/mods/package_archive.gd ALLOWED_SUFFIXES: the game's installer refuses
     # every other file type, so the index must not list archives containing them.
     GAME_INSTALLER_SUFFIXES = {".toml", ".lua", ".glb", ".png", ".jpg", ".jpeg", ".webp", ".md", ".txt"}
 
@@ -1263,31 +1264,60 @@ class RepositoryTest(unittest.TestCase):
             self.assertTrue(oi._ext_allowed(name, REPO_POLICY), name)
 
     def test_limits_within_the_game_installer(self):
-        # fetch_official_packages.py: MAX_ARCHIVE, MAX_UNPACKED, MAX_FILES, MAX_RATIO.
+        # package_archive.gd: MAX_ARCHIVE, MAX_UNPACKED, MAX_FILES, MAX_RATIO.
         lim = REPO_POLICY.limits
         self.assertLessEqual(lim["max_archive_bytes"], 256 * 1024 * 1024)
         self.assertLessEqual(lim["max_unpacked_bytes"], 512 * 1024 * 1024)
         self.assertLessEqual(lim["max_files"], 2000)
         self.assertLessEqual(lim["max_ratio"], 200)
 
+    @staticmethod
+    def _gd_constants(source: str) -> dict:
+        """The `const NAME[: T] := value` lines of a GDScript file; values are Python-evaluated
+        for integer expressions (`256 * 1024 * 1024`) and string arrays, else kept as text."""
+        out = {}
+        for m in re.finditer(r"^const\s+(\w+)\s*(?::\s*[\w\[\]]+\s*)?:?=\s*(.*?)(?=^\S|\Z)",
+                             source, re.MULTILINE | re.DOTALL):
+            body = re.sub(r"\s*#[^\n\"]*$", "", m.group(2), flags=re.MULTILINE).strip()
+            if re.fullmatch(r"[\d\s*+()]+", body):
+                out[m.group(1)] = eval(body, {"__builtins__": {}})
+            elif body.startswith("["):
+                out[m.group(1)] = set(re.findall(r'"([^"]*)"', body))
+            else:
+                out[m.group(1)] = body
+        return out
+
     def test_against_the_game_installer_source(self):
         """With OMNIA_GAME_TOOLS (CI: the game's tools/ directory) the copied constants are
-        compared with the installer itself, so a change there is noticed here."""
+        compared with the installer itself (game/mods/package_archive.gd, the source of truth,
+        and its Python twin tools/package_archive.py), so a change there is noticed here."""
         tools = os.environ.get("OMNIA_GAME_TOOLS")
         if not tools:
             skip_or_fail("OMNIA_GAME_TOOLS not set")
+        gd_path = Path(tools).parent / "game" / "mods" / "package_archive.gd"
+        # A moved or renamed installer is drift, never a skip.
+        self.assertTrue(gd_path.is_file(), f"game installer not found: {gd_path}")
+        consts = self._gd_constants(gd_path.read_text("utf-8"))
+        for name in ("MAX_ARCHIVE", "MAX_UNPACKED", "MAX_FILES", "MAX_RATIO"):
+            self.assertIsInstance(consts.get(name), int, f"{name} not parsed from {gd_path.name}")
+        self.assertTrue(consts.get("ALLOWED_SUFFIXES"), "ALLOWED_SUFFIXES not parsed")
+        self.assertEqual(REPO_POLICY.extensions, consts["ALLOWED_SUFFIXES"])
+        self.assertEqual(oi.DEFAULT_EXTENSIONS, consts["ALLOWED_SUFFIXES"])
+        lim = REPO_POLICY.limits
+        self.assertLessEqual(lim["max_archive_bytes"], consts["MAX_ARCHIVE"])
+        self.assertLessEqual(lim["max_unpacked_bytes"], consts["MAX_UNPACKED"])
+        self.assertLessEqual(lim["max_files"], consts["MAX_FILES"])
+        self.assertLessEqual(lim["max_ratio"], consts["MAX_RATIO"])
+        # The Python twin must agree with the GDScript, and accepts everything the index accepts.
         import importlib.util
-        spec = importlib.util.spec_from_file_location("fetch_official_packages",
-                                                      Path(tools) / "fetch_official_packages.py")
+        spec = importlib.util.spec_from_file_location("package_archive",
+                                                      Path(tools) / "package_archive.py")
         game = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(game)
-        self.assertEqual(REPO_POLICY.extensions, set(game.ALLOWED_SUFFIXES))
-        self.assertEqual(oi.DEFAULT_EXTENSIONS, set(game.ALLOWED_SUFFIXES))
-        lim = REPO_POLICY.limits
-        self.assertLessEqual(lim["max_archive_bytes"], game.MAX_ARCHIVE)
-        self.assertLessEqual(lim["max_unpacked_bytes"], game.MAX_UNPACKED)
-        self.assertLessEqual(lim["max_files"], game.MAX_FILES)
-        self.assertLessEqual(lim["max_ratio"], game.MAX_RATIO)
+        self.assertEqual(set(game.ALLOWED_SUFFIXES), consts["ALLOWED_SUFFIXES"])
+        self.assertEqual((game.MAX_ARCHIVE, game.MAX_UNPACKED, game.MAX_FILES, game.MAX_RATIO),
+                         (consts["MAX_ARCHIVE"], consts["MAX_UNPACKED"], consts["MAX_FILES"],
+                          consts["MAX_RATIO"]))
         # Everything the index accepts by name, the game accepts too.
         for name in ("LICENSE", "LICENSE.txt", "LICENSE-MIT", "LICENSE-CC-BY-SA-4.0", "COPYING",
                      "CREDITS.md", "README", "NOTICE.txt", "AUTHORS", "LICENCE.md",

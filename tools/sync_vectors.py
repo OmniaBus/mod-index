@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Vendored archive vectors: sync with, and check against, the game repository.
 
-The game installer (omniabus game/mods/package_archive.gd, tools/fetch_official_packages.py)
+The game installer (omniabus game/mods/package_archive.gd, tools/package_archive.py)
 and this index's archive validator must accept and refuse exactly the same archives. The shared
 cases live upstream in omniabus tests/fixtures/archives/vectors.json; a copy pinned to one
 omniabus commit lives in tests/fixtures/archives/ (vectors.json + vectors.pin.json), and

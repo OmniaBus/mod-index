@@ -81,10 +81,10 @@ DEFAULT_LIMITS = {
 # Files a package may contain, by lowercase extension. Everything else is refused: in
 # particular Godot resources (.tscn/.tres/.res/.scn/.gd/.pck) can embed GDScript and would
 # turn "load a model" into "run code", and native libraries need no explanation.
-# The game installer's ALLOWED_SUFFIXES (omniabus tools/fetch_official_packages.py).
+# The game installer's ALLOWED_SUFFIXES (omniabus game/mods/package_archive.gd).
 DEFAULT_EXTENSIONS = {".toml", ".lua", ".glb", ".png", ".jpg", ".jpeg", ".webp", ".md", ".txt"}
 # Licence, credit and readme texts with any (or no) suffix, at any level: exactly the game
-# installer's rule (omniabus tools/fetch_official_packages.py, ALLOWED_NAMES), so the index
+# installer's rule (omniabus game/mods/package_archive.gd, TEXT_NAME), so the index
 # never lists an archive the game refuses to unpack. Case-sensitive like the game.
 TEXT_NAME_RE = re.compile(r"(LICENSE|LICENCE|COPYING|CREDITS|README|NOTICE|AUTHORS)([.-][A-Za-z0-9.-]+)?")
 # LICENSE, LICENSE.md, LICENSE-MIT.txt, COPYING, … (text only; not e.g. license_plate.png).
@@ -543,7 +543,7 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-# Path segments are portable ASCII (omniabus tools/fetch_official_packages.py PORTABLE_SEGMENT and
+# Path segments are portable ASCII (omniabus game/mods/package_archive.gd PORTABLE_SEGMENT and
 # the game's package_archive.gd): Unicode case folding and normalisation differ between file
 # systems, so names that need either are refused rather than interpreted.
 PORTABLE_SEGMENT_RE = re.compile(r"[A-Za-z0-9._+-][A-Za-z0-9._+ -]*")
