@@ -1,0 +1,30 @@
+{
+  "entry_version": "0.1",
+  "id": "omniabus.bus-linz-ag",
+  "version": "0.2.0",
+  "type": "vehicle",
+  "name": "Linz AG city bus (12 m)",
+  "license": "CC-BY-SA-4.0 AND MIT",
+  "authors": [
+    "OmniaBus contributors"
+  ],
+  "format_version": "0.2",
+  "dependencies": {},
+  "source": {
+    "repository": "https://github.com/OmniaBus/bus-linz-ag",
+    "tag": "v0.2.0",
+    "commit": "41dbd16ccaa2924f8bb8071909a2b2b1ec593434",
+    "asset_url": "https://github.com/OmniaBus/bus-linz-ag/releases/download/v0.2.0/omniabus.bus-linz-ag-0.2.0.zip"
+  },
+  "archive": {
+    "sha256": "f9cec14f439a17c2088b2712c176f1054cec823ccfe7b58bd246c5af2fa37068",
+    "size": 342936,
+    "format": "zip"
+  },
+  "manifest_sha256": "ba52e667da829a39501ef30456dcad56916fb86d38f3dc566219631d80583774",
+  "added": "2026-12-29T15:26:52Z",
+  "kind": "bus",
+  "description": "Two-axle 12 m low-floor city bus in the black-silver-orange look of the Linz AG LINIEN fleet, with three double-leaf doors, door warning, kneeling, stop request and a destination display set up for line 38 (Rudolfstraße – Jäger im Tal). Independent fan-made model, not affiliated with or endorsed by LINZ AG.",
+  "homepage": "https://github.com/OmniaBus/bus-linz-ag#readme",
+  "game_version": ">=0.1"
+}
