@@ -16,8 +16,9 @@ max_gltf_json_bytes = 16777216   # JSON part of a .glb/.gltf
 # they can embed GDScript, so loading them would run untrusted code. No native libraries.
 # Keep in step with the game's installer (omniabus game/mods/package_archive.gd,
 # ALLOWED_SUFFIXES): the index must not list archives the game refuses to unpack. KTX2 and
-# separate glTF (.gltf/.bin) come back once the game loads them. Sounds are WAV only (ADR 0013):
-# the package validator checks their format, length and size (8 MiB per file).
+# separate glTF (.gltf/.bin) come back once the game loads them. Sounds are WAV only (ADR 0013).
+# The package validator checks format, length and size (8 MiB) of the recordings vehicle.toml
+# names; the game never loads other files in sounds/.
 allowed = [".toml", ".lua", ".glb", ".png", ".jpg", ".jpeg", ".webp", ".wav", ".md", ".txt"]
 
 [types]
