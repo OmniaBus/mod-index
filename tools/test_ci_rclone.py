@@ -66,6 +66,11 @@ class PinnedRclone(unittest.TestCase):
                     self.fail(f"{name}: a step runs rclone without the credentials")
         self.assertEqual(seen, 4, "list, upload archives, delete withdrawn, upload index")
 
+    def test_no_credentials_at_workflow_level(self):
+        for path in WORKFLOWS:
+            top = _code(path.read_text(encoding="utf-8")).split("\njobs:\n", 1)[0]
+            self.assertIsNone(SECRET.search(top), f"{path.name}: credentials in the workflow-level env")
+
     def test_the_bucket_is_never_created(self):
         text = (ROOT / ".github" / "workflows" / "publish.yml").read_text(encoding="utf-8")
         self.assertIn('RCLONE_CONFIG_CDN_NO_CHECK_BUCKET: "true"', text)
