@@ -51,8 +51,8 @@ jobs:
       RCLONE_CONFIG_CDN_TYPE: s3
       RCLONE_CONFIG_CDN_PROVIDER: ${{ vars.CDN_PROVIDER }}
       RCLONE_CONFIG_CDN_ENDPOINT: ${{ vars.CDN_ENDPOINT }}
-      RCLONE_CONFIG_CDN_ACCESS_KEY_ID: ${{ secrets.CDN_ACCESS_KEY_ID }}
-      RCLONE_CONFIG_CDN_SECRET_ACCESS_KEY: ${{ secrets.CDN_SECRET_ACCESS_KEY }}
+      # The access key and secret are set only on the steps that run rclone (never on a step
+      # that downloads or parses package content).
       # The bucket exists already. Without this, rclone sends CreateBucket before an upload
       # into a bucket it has not listed in the same run (e.g. `copyto` of the index), and the
       # bucket-scoped "Object Read & Write" token is denied that (403 AccessDenied).
@@ -99,11 +99,12 @@ jobs:
             echo "live=true" >> "$GITHUB_OUTPUT"
           fi
 
+      # Pinned and sha256-checked, not apt: Ubuntu's rclone 1.60.1 reads back each upload with
+      # HEAD ?versionId=<id>, which R2 answers with 501 (proven on R2 with 1.76.1 by importer
+      # run 52538145083).
       - name: Install rclone
         if: steps.cdn.outputs.live == 'true'
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y --no-install-recommends rclone
+        run: tools/install_rclone.sh
 
       - name: Check all entries
         run: python3 tools/omnia_index.py check-entries --root .
@@ -112,9 +113,11 @@ jobs:
       # from the package repositories. One that cannot be fetched (repository deleted, asset
       # replaced, outage) is left out of this index with a warning instead of blocking
       # publishing — and withdrawals — for everybody. A dry run fetches every archive.
-      - name: Download and verify new archives (size + sha256 of the entry)
+      - name: List the archives on the CDN
         env:
           LIVE: ${{ steps.cdn.outputs.live }}
+          RCLONE_CONFIG_CDN_ACCESS_KEY_ID: ${{ secrets.CDN_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_CDN_SECRET_ACCESS_KEY: ${{ secrets.CDN_SECRET_ACCESS_KEY }}
         run: |
           : > "$RUNNER_TEMP/have.txt"
           if [ "$LIVE" = true ]; then
@@ -124,19 +127,32 @@ jobs:
             rclone lsf "$CDN_PREFIX/packages" > "$RUNNER_TEMP/have.txt" || rc=$?
             if [ "$rc" -eq 3 ]; then : > "$RUNNER_TEMP/have.txt"; elif [ "$rc" -ne 0 ]; then exit "$rc"; fi
           fi
+
+      # No credentials here: this step downloads archives from the package repositories.
+      - name: Download and verify new archives (size + sha256 of the entry)
+        run: |
           python3 tools/omnia_index.py mirror --root . --out-dir "$RUNNER_TEMP/cdn/packages" \
             --have "$RUNNER_TEMP/have.txt" --failed "$RUNNER_TEMP/failed.txt"
 
       - name: Upload archives (content-addressed, existing objects are never modified)
         if: steps.cdn.outputs.live == 'true'
+        env:
+          RCLONE_CONFIG_CDN_ACCESS_KEY_ID: ${{ secrets.CDN_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_CDN_SECRET_ACCESS_KEY: ${{ secrets.CDN_SECRET_ACCESS_KEY }}
         run: rclone copy --immutable --checksum "$RUNNER_TEMP/cdn/packages" "$CDN_PREFIX/packages"
+
+      - name: List withdrawn archives
+        if: steps.cdn.outputs.live == 'true'
+        run: python3 tools/omnia_index.py list-withdrawn --root . > "$RUNNER_TEMP/withdrawn.txt"
 
       - name: Delete withdrawn archives
         if: steps.cdn.outputs.live == 'true'
+        env:
+          RCLONE_CONFIG_CDN_ACCESS_KEY_ID: ${{ secrets.CDN_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_CDN_SECRET_ACCESS_KEY: ${{ secrets.CDN_SECRET_ACCESS_KEY }}
         run: |
           # Already gone (exit code 4: file not found) is fine; any other failure (credentials,
           # outage) must fail the run — this is the takedown path for malware.
-          python3 tools/omnia_index.py list-withdrawn --root . > "$RUNNER_TEMP/withdrawn.txt"
           while read -r digest; do
             rc=0
             rclone deletefile "$CDN_PREFIX/packages/${digest}.zip" || rc=$?
@@ -157,6 +173,9 @@ jobs:
       # players within minutes. (Phase 2 adds v0/index.json.sig next to it.)
       - name: Upload the index
         if: steps.cdn.outputs.live == 'true'
+        env:
+          RCLONE_CONFIG_CDN_ACCESS_KEY_ID: ${{ secrets.CDN_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_CDN_SECRET_ACCESS_KEY: ${{ secrets.CDN_SECRET_ACCESS_KEY }}
         run: |
           rclone copyto --header-upload "Cache-Control: public, max-age=300" \
             --header-upload "Content-Type: application/json" \
