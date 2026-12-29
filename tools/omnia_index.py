@@ -82,7 +82,9 @@ DEFAULT_LIMITS = {
 # particular Godot resources (.tscn/.tres/.res/.scn/.gd/.pck) can embed GDScript and would
 # turn "load a model" into "run code", and native libraries need no explanation.
 # The game installer's ALLOWED_SUFFIXES (omniabus game/mods/package_archive.gd).
-DEFAULT_EXTENSIONS = {".toml", ".lua", ".glb", ".png", ".jpg", ".jpeg", ".webp", ".md", ".txt"}
+DEFAULT_EXTENSIONS = {".toml", ".lua", ".glb", ".png", ".jpg", ".jpeg", ".webp", ".wav", ".md", ".txt"}
+# Sound formats people may try: refused with a hint, the game reads only WAV (its FOREIGN_SOUNDS).
+FOREIGN_SOUNDS = {".ogg", ".oga", ".opus", ".mp3", ".flac", ".aif", ".aiff", ".m4a", ".aac", ".wma"}
 # Licence, credit and readme texts with any (or no) suffix, at any level: exactly the game
 # installer's rule (omniabus game/mods/package_archive.gd, TEXT_NAME), so the index
 # never lists an archive the game refuses to unpack. Case-sensitive, i.e. stricter than the
@@ -605,6 +607,12 @@ LICENSES_FILE_RE = re.compile(r"LICENSES/[A-Za-z0-9+-]+(?:\.[A-Za-z0-9+-]+)*")
 LICENSES_SUFFIX_RE = re.compile(r"(?i)txt|md|[0-9]+")
 
 
+def _type_problem(name: str) -> str:
+    if PurePosixPath(name).suffix.lower() in FOREIGN_SOUNDS:
+        return "file type not allowed: sounds must be WAV, export as WAV"
+    return "file type not allowed in packages (see policy/limits.toml)"
+
+
 def _ext_allowed(name: str, policy: Policy) -> bool:
     base = PurePosixPath(name).name
     suffix = PurePosixPath(base).suffix.lower()
@@ -786,7 +794,7 @@ def inspect_archive(path: Path, policy: Policy, luac: str | None = None,
                 continue
             total += zi.file_size
             if not _ext_allowed(name, policy):
-                p.error(loc, "file type not allowed in packages (see policy/limits.toml)")
+                p.error(loc, _type_problem(name))
                 continue
             files.append(zi)
         if total > lim["max_unpacked_bytes"]:
@@ -1007,7 +1015,7 @@ def pack(src: Path, out_dir: Path, policy: Policy) -> Path:
             if reason:
                 raise ValueError(f"{rel}: bad path: {reason}")
             if not _ext_allowed(rel, policy):
-                raise ValueError(f"{rel}: file type not allowed in packages")
+                raise ValueError(f"{rel}: {_type_problem(rel)}")
             files.append(rel)
     folded: dict[str, str] = {}
     for rel in files:
