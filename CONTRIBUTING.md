@@ -28,13 +28,15 @@ and the archive's sha256. After review, the archive is mirrored to
   you ship scripts); CC0-1.0, CC-BY-3.0/4.0, CC-BY-SA-3.0/4.0 for models, textures and other
   assets; ODbL-1.0 for OpenStreetMap-derived data. **No NonCommercial (NC) or NoDerivatives
   (ND) licences.** Example: `license = "CC-BY-SA-4.0 AND MIT"`.
-- **Files:** only `.toml`, `.lua`, `.glb`, `.png`, `.jpg`/`.jpeg`, `.webp`, `.md`, `.txt` and
-  licence/readme files (`LICENSE`, `README`, `CREDITS`, `NOTICE`, `AUTHORS`, `COPYING`; with
+- **Files:** only `.toml`, `.lua`, `.glb`, `.png`, `.jpg`/`.jpeg`, `.webp`, `.wav`, `.md`, `.txt`
+  and licence/readme files (`LICENSE`, `README`, `CREDITS`, `NOTICE`, `AUTHORS`, `COPYING`; with
   no suffix, `.txt`/`.md`, or an SPDX id tail like `LICENSE-GPL-3.0-or-later` — so name the
   GNU `COPYING.LESSER` file `COPYING.LESSER.txt` or `COPYING-LESSER`). No
   Godot resources, no executables, no nested archives, no Lua bytecode, no symlinks. Images
-  in the model: PNG, JPEG or WebP (no KTX2). Limits: 256 MiB per archive, 512 MiB unpacked,
-  2000 files, 256 KiB per Lua script ([`policy/limits.toml`](policy/limits.toml)).
+  in the model: PNG, JPEG or WebP (no KTX2). Sounds: WAV only, at most 8 MiB per file (export
+  Ogg or MP3 as WAV; recording guide in the game's `docs/formats/bus-package-v0.md`).
+  Limits: 256 MiB per archive, 512 MiB unpacked, 2000 files, 256 KiB per Lua script
+  ([`policy/limits.toml`](policy/limits.toml)).
 - **Lua scripts** may only use the script API (ADR 0013): the safe standard functions
   (`math`, `string`, `table`, `utf8`, `pairs`, `pcall`, …) and the game's `vehicle`, `timer`
   and `omnia`. `io`, `os`, `debug`, `load`, `require`, `dofile` and friends do not exist in

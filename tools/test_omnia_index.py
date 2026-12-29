@@ -29,7 +29,7 @@ INDEX_ROOT = HERE.parent
 # (see RepositoryPolicyTest for the real allow-list).
 REPO_POLICY = oi.Policy.load(INDEX_ROOT / "policy")
 POLICY = oi.Policy.load(INDEX_ROOT / "policy")
-POLICY.extensions |= {".gltf", ".bin", ".ktx2", ".ogg", ".wav", ".json"}
+POLICY.extensions |= {".gltf", ".bin", ".ktx2", ".json"}
 # The formats live in the game repository (docs/formats/mod-index-v0); CI checks it out to
 # game/. Schema tests are skipped when it is missing.
 SCHEMAS = Path(os.environ.get("OMNIA_SCHEMAS", INDEX_ROOT / "game" / "docs" / "formats" / "mod-index-v0"))
@@ -1254,13 +1254,13 @@ class RepositoryTest(unittest.TestCase):
 
     # omniabus game/mods/package_archive.gd ALLOWED_SUFFIXES: the game's installer refuses
     # every other file type, so the index must not list archives containing them.
-    GAME_INSTALLER_SUFFIXES = {".toml", ".lua", ".glb", ".png", ".jpg", ".jpeg", ".webp", ".md", ".txt"}
+    GAME_INSTALLER_SUFFIXES = {".toml", ".lua", ".glb", ".png", ".jpg", ".jpeg", ".webp", ".wav", ".md", ".txt"}
 
     def test_file_types_match_the_game_installer(self):
         self.assertEqual(REPO_POLICY.extensions, self.GAME_INSTALLER_SUFFIXES)
-        for name in ("a.ktx2", "a.gltf", "a.bin", "a.ogg", "a.json", "a.tscn", "a.gd"):
+        for name in ("a.ktx2", "a.gltf", "a.bin", "sounds/a.ogg", "sounds/a.mp3", "a.json", "a.tscn", "a.gd"):
             self.assertFalse(oi._ext_allowed(name, REPO_POLICY), name)
-        for name in ("package.toml", "model.glb", "scripts/main.lua", "LICENSE", "README.md"):
+        for name in ("package.toml", "model.glb", "sounds/idle.wav", "sounds/HORN.WAV", "scripts/main.lua", "LICENSE", "README.md"):
             self.assertTrue(oi._ext_allowed(name, REPO_POLICY), name)
 
     def test_limits_within_the_game_installer(self):
@@ -1304,6 +1304,7 @@ class RepositoryTest(unittest.TestCase):
         self.assertTrue(consts.get("ALLOWED_SUFFIXES"), "ALLOWED_SUFFIXES not parsed")
         self.assertEqual(REPO_POLICY.extensions, consts["ALLOWED_SUFFIXES"])
         self.assertEqual(oi.DEFAULT_EXTENSIONS, consts["ALLOWED_SUFFIXES"])
+        self.assertEqual({e.lstrip(".") for e in oi.FOREIGN_SOUNDS}, consts["FOREIGN_SOUNDS"])
         lim = REPO_POLICY.limits
         self.assertLessEqual(lim["max_archive_bytes"], consts["MAX_ARCHIVE"])
         self.assertLessEqual(lim["max_unpacked_bytes"], consts["MAX_UNPACKED"])
